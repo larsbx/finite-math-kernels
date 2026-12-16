@@ -40,10 +40,6 @@ U_n: certified bound on |a_{p^n}| from Stepanov over F_{p^n}, with no point coun
 | p | n | q | U_n | true \|a_q\| | U_n/√q | ρ_n |
 |---|---|---|---|---|---|---|
 | 3 | 1 | 3 | 3 | 0 | 1.73 | 2.189 |
-| 3 | 2 | 9 | 9 | 6 | 3.00 | 1.817 |
-| 3 | 3 | 27 | 20 | 0 | 3.85 | 1.600 |
-| 3 | 4 | 81 | 38 | 18 | 4.22 | 1.452 |
-| 3 | 5 | 243 | 56 | 0 | 3.59 | 1.310 |
 | 5 | 1 | 5 | 5 | 3 | 2.24 | 2.618 |
 | 5 | 2 | 25 | 20 | 1 | 4.00 | 2.058 |
 | 5 | 3 | 125 | 26 | 18 | 2.33 | 1.392 |
@@ -60,8 +56,44 @@ U_n: certified bound on |a_{p^n}| from Stepanov over F_{p^n}, with no point coun
 | p | a_p | real-root candidates | excluded at (a: n) | conclusive |
 |---|---|---|---|---|
 | 3 | 0 | none | — | yes |
-| 5 | -3 | [-5, 5] | -5: 3, 5: 3 | yes |
-| 7 | 3 | [-7, -6, 6, 7] | -7: 3, -6: 3, 6: 3, 7: 3 | yes |
-| 11 | -2 | [-10, -9, -8, -7, 7, 8, 9, 10] | -10: 2, -9: 2, -8: 2, -7: 2, 7: 2, 8: 2, 9: 2, 10: 2 | yes |
-| 13 | -4 | [-10, -9, -8, 8, 9, 10] | -10: 2, -9: 2, -8: 2, 8: 2, 9: 2, 10: 2 | yes |
-| 17 | 0 | [-12, -11, -10, -9, 9, 10, 11, 12] | -12: 2, -11: 2, -10: 2, -9: 2, 9: 2, 10: 2, 11: 2, 12: 2 | yes |
+| 5 | -3 | [5, -5] | 5: 3, -5: 3 | yes |
+| 7 | 3 | [7, 6, -6, -7] | 7: 3, 6: 3, -6: 3, -7: 3 | yes |
+| 11 | -2 | [10, 9, 8, 7, -7, -8, -9, -10] | 10: 2, 9: 2, 8: 2, 7: 2, -7: 2, -8: 2, -9: 2, -10: 2 | yes |
+| 13 | -4 | [10, 9, 8, -8, -9, -10] | 10: 2, 9: 2, 8: 2, -8: 2, -9: 2, -10: 2 | yes |
+| 17 | 0 | [12, 11, 10, 9, -9, -10, -11, -12] | 12: 2, 11: 2, 10: 2, 9: 2, -9: 2, -10: 2, -11: 2, -12: 2 | yes |
+
+## Higher genus
+
+y² = f(x), deg f = 2g + 1 or 2g + 2. Box: integer L-polynomials (c_1..c_g) with |s_n| ≤ U_n for n ≤ g. Candidates: those violating RH (exact Sturm test). Theorem tier: U_n from the parameter count and Stepanov's lemma. Conclusive = every candidate has a witness n with |s_n| > U_n.
+
+| f | g | p | box | RH-violating candidates | last witness n | conclusive |
+|---|---|---|---|---|---|---|
+| x³ + x + 1 | 1 | 5 | 11 | 2 | 4 | yes |
+| x³ + x + 1 | 1 | 7 | 15 | 4 | 4 | yes |
+| x³ + x + 1 | 1 | 11 | 23 | 10 | 5 | yes |
+| x³ + x + 1 | 1 | 13 | 27 | 12 | 4 | yes |
+| x⁵ + 2x⁴ + 1 | 2 | 3 | 67 | 22 | 10 | yes |
+| x⁵ + 2x⁴ + 1 | 2 | 5 | 281 | 162 | 13 | yes |
+| x⁵ + 2x⁴ + 1 | 2 | 7 | 743 | 544 | 30 | yes |
+| x⁵ + 2x⁴ + 1 | 2 | 11 | 2795 | 2396 | 32 | yes |
+| x⁵ + 2x⁴ + 1 | 2 | 13 | 3361 | 2850 | 50 | yes |
+| x⁷ + x⁶ + 1 | 3 | 3 | 1235 | 743 | 63 | yes |
+| x⁷ + x⁶ + 1 | 3 | 5 | 23527 | 20801 | 108 | yes |
+| x⁷ + x⁶ + 1 | 3 | 7 | 124081 | 116382 | 310 | yes |
+| x⁴ + x³ + x (even model of x³ + x + 1) | 1 | 5 | 11 | 2 | 5 | yes |
+| x⁴ + x³ + x (even model of x³ + x + 1) | 1 | 7 | 17 | 6 | 4 | yes |
+| x⁴ + x³ + x (even model of x³ + x + 1) | 1 | 11 | 25 | 12 | 6 | yes |
+| x⁴ + x³ + x (even model of x³ + x + 1) | 1 | 13 | 29 | 14 | 5 | yes |
+| 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 3 | 73 | 24 | 13 | yes |
+| 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 5 | 291 | 172 | 15 | yes |
+| 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 7 | 757 | 558 | 35 | yes |
+| 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 11 | 3063 | 2662 | 37 | yes |
+| 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 13 | 4481 | 3968 | 57 | yes |
+
+Certified tier (computed certificates only, q ≤ 343), genus 2:
+
+| p | n ≤ | U_1..U_n | candidates | survivors |
+|---|---|---|---|---|
+| 3 | 5 | [3, 9, 27, 54, 96] | 22 | 6 |
+| 5 | 3 | [5, 25, 50] | 162 | 42 |
+| 7 | 3 | [7, 34, 114] | 318 | 128 |
