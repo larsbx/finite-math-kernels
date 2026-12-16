@@ -261,10 +261,10 @@ class Stepanov(unittest.TestCase):
 
 
 class Backends(unittest.TestCase):
-    """The kernel mod p from numpy elimination and from FLINT: different bases, same space."""
+    """The kernel mod p from numpy, FLINT and frontal elimination: different bases, same space."""
 
-    def kernels(self, mat, p, backend):
-        vs = list(kernel(mat, p, backend))
+    def kernels(self, mat, p, backend, **opts):
+        vs = list(kernel(mat, p, backend, **opts))
         for v in vs:
             self.assertTrue(np.any(v % p))
             self.assertTrue(np.all((mat @ v) % p == 0))
@@ -275,6 +275,28 @@ class Backends(unittest.TestCase):
         for p, rows, cols in ((5, 30, 40), (7, 12, 13), (3, 50, 50)):
             mat = rng.integers(0, p, (rows, cols))
             self.kernels(mat, p, "numpy")
+
+    def test_frontal_kernel_matches_dense_dimension(self):
+        # random banded and dense matrices, zero rows, small blocks forcing many fronts
+        rng = np.random.default_rng(3)
+        band = lambda p, rows, cols, w: np.array(
+            [[rng.integers(0, p) if 0 <= c - r * cols // rows < w else 0 for c in range(cols)]
+             for r in range(rows)])
+        cases = [(5, band(5, 40, 60, 9)), (3, band(3, 70, 70, 5)), (7, rng.integers(0, 7, (25, 30))),
+                 (3, np.zeros((4, 6), dtype=np.int64)),
+                 (13, condition_matrix(F, choose_params(13, 3, 2), 1))]
+        for p, mat in cases:
+            for block in (4, 16, 512):
+                self.assertEqual(len(self.kernels(mat, p, "frontal", block=block)),
+                                 len(self.kernels(mat, p, "numpy")), (p, mat.shape, block))
+
+    def test_frontal_certificates_verify_and_match(self):
+        # the least-degree choice makes R independent of the backend
+        for f, p, n in ((F, 5, 2), (G2, 3, 4), (S6, 3, 4)):
+            for eps in (1, -1):
+                cert = stepanov(f, p, eps, n, backend="frontal")
+                self.assertTrue(cert.verify(f))
+                self.assertEqual(cert.R, stepanov(f, p, eps, n, backend="numpy").R)
 
     @unittest.skipUnless(HAVE_FLINT, "python-flint not installed")
     def test_backends_agree_on_dimension(self):

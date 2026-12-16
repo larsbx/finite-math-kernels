@@ -331,54 +331,88 @@ class Certificate:
             np.all(K.evaluate(hasse(self.R, k, P.p), S) == 0) for k in range(P.M))
 
 
+def column(P: Params, kind: int, j: int, t: int) -> int:
+    """Banded layout: unknown t-th coefficient of r_j (kind 0) or s_j (kind 1) at (2t + kind) J + j.
+    Ordering by t first makes the condition matrix banded (see _kernel_frontal)."""
+    return (2 * t + kind) * P.J + j
+
+
 def condition_matrix(f: Poly, P: Params, eps: int) -> np.ndarray:
-    """Columns: coefficients of r_j (t < A) then s_j; rows: coefficients of P_0..P_{M-1}."""
-    p, c, J, A, M = P.p, P.c, P.J, P.A, P.M
+    """Rows: coefficients of P_0..P_{M-1} (block k has rows(k) rows); columns: `column`.
+
+    D^i x^t = binom(t, i) x^{t-i} is a monomial, so the column of x^t in block k is
+        r: binom(t, k) f^k            placed at degree t - k,
+        s: eps sum_i binom(t, i) f^i h_{k-i}   with term i at degree t - i,
+    both inside the window [t - k, t - k + km]. Built for all t at once per (k, j)."""
+    p, c, J, A, M, m = P.p, P.c, P.J, P.A, P.M, P.m
     g = power(f, c, p)
-    fpow = [power(f, i, p) for i in range(M)]
     h = [divexact(hasse(g, k, p), power(f, c - k, p), p) for k in range(M)]
+    fpow = [power(f, i, p) for i in range(M)]
     offsets = np.cumsum([0] + [P.rows(k) for k in range(M)])
-    mat = np.zeros((offsets[-1], P.unknowns), dtype=np.int64)
+    mat = np.zeros((offsets[-1], P.unknowns), dtype=np.int8 if p < 128 else np.int64)
+    ts = np.arange(A)
+    binom = [np.array([comb(t, i) % p for t in range(A)], dtype=np.int64) for i in range(M)]
+
+    def window(poly: Poly, lead: int, width: int) -> np.ndarray:
+        w = np.zeros(width, dtype=np.int64)
+        w[lead: lead + len(poly)] = poly
+        return w
+
     for k in range(M):
-        for t in range(A):
-            mono = shift((1,), t)
-            tr = mul(fpow[k], hasse(mono, k, p), p)
-            ts = scale(reduce(lambda acc, i: add(acc, mul(mul(hasse(mono, i, p), fpow[i], p), h[k - i], p), p),
-                              range(k + 1), ()), eps, p)
-            for j in range(J):
-                for col, tmpl in ((j * A + t, tr), (J * A + j * A + t, ts)):
-                    if tmpl:
-                        mat[offsets[k] + j: offsets[k] + j + len(tmpl), col] = tmpl
+        width = k * m + 1
+        tr = binom[k][:, None] * window(fpow[k], 0, width)[None, :] % p
+        ts_ = sum(binom[i][:, None] * window(mul(fpow[i], h[k - i], p), k - i, width)[None, :]
+                  for i in range(k + 1)) * eps % p
+        deg = (ts - k)[:, None] + np.arange(width)[None, :]          # degree of each entry
+        ok = (deg >= 0) & (deg < P.rows(k) - J + 1)
+        for j in range(J):
+            rows = offsets[k] + j + deg
+            for kind, tmpl in ((0, tr), (1, ts_)):
+                cols = np.broadcast_to(np.array([column(P, kind, j, t) for t in range(A)])[:, None], deg.shape)
+                mat[rows[ok], cols[ok]] = tmpl[ok]
     return mat
 
 
-CAPACITY = {"flint": 12_000, "numpy": 4_000}  # unknowns: dense memory and time, not soundness
+# --- kernels mod p -------------------------------------------------------------
+
+CAPACITY = {"flint": 12_000, "numpy": 4_000, "frontal": 60_000}  # unknowns: memory/time, not soundness
 
 
-def default_backend() -> str:
-    return "flint" if HAVE_FLINT else "numpy"
+def default_backend(unknowns: int = 0) -> str:
+    if HAVE_FLINT and unknowns <= CAPACITY["flint"]:
+        return "flint"
+    return "numpy" if unknowns <= CAPACITY["numpy"] else "frontal"
 
 
 def certified_capacity(backend: str | None = None) -> int:
-    return CAPACITY[backend or default_backend()]
+    return CAPACITY[backend] if backend else max(CAPACITY.values())
 
 
-def kernel(mat: np.ndarray, p: int, backend: str | None = None):
-    """Yield a basis of the kernel mod p. Both backends are exact; they may return
-    different bases of the same space."""
-    return {"flint": _kernel_flint, "numpy": _kernel_numpy}[backend or default_backend()](mat, p)
+def kernel(mat: np.ndarray, p: int, backend: str | None = None, **opts):
+    """Yield a basis of the kernel mod p (frontal: one vector per free column, lazily).
+    All backends are exact; they may return different bases of the same space."""
+    name = backend or default_backend(mat.shape[1])
+    return {"flint": _kernel_flint, "numpy": _kernel_numpy, "frontal": _kernel_frontal}[name](mat, p, **opts)
+
+
+def _to_flint(a: np.ndarray, p: int):
+    return flint.nmod_mat(a.shape[0], a.shape[1], (a.astype(np.int64) % p).ravel().tolist(), p)
+
+
+def _from_flint(a, rows: int, cols: int) -> np.ndarray:
+    return np.array([int(x) for x in a.entries()], dtype=np.int64).reshape(rows, cols)
 
 
 def _kernel_flint(mat: np.ndarray, p: int):
-    rows, cols = mat.shape
-    X, nullity = flint.nmod_mat(rows, cols, (mat % p).ravel().tolist(), p).nullspace()
+    cols = mat.shape[1]
+    X, nullity = _to_flint(mat, p).nullspace()
     for j in range(nullity):
         yield np.array([int(X[i, j]) for i in range(cols)], dtype=np.int64)
 
 
-def _kernel_numpy(mat: np.ndarray, p: int):
-    """Reduced row echelon form; one kernel vector per free column."""
-    a = mat % p
+def _rref_numpy(mat: np.ndarray, p: int) -> tuple[np.ndarray, list[int]]:
+    """Reduced row echelon form mod p and its pivot columns."""
+    a = mat.astype(np.int64) % p
     rows, cols = a.shape
     pivots, r = [], 0
     for col in range(cols):
@@ -396,6 +430,37 @@ def _kernel_numpy(mat: np.ndarray, p: int):
                                               - np.outer(a[other, col], a[r, col:])) % p
         pivots.append(col)
         r += 1
+    return a, pivots
+
+
+def rref(mat: np.ndarray, p: int) -> tuple[np.ndarray, list[int]]:
+    """(R, pivot columns) with R the reduced row echelon form mod p; FLINT when available."""
+    rows, cols = mat.shape
+    if not HAVE_FLINT or rows == 0 or cols == 0:
+        return _rref_numpy(mat, p)
+    R, rank = _to_flint(mat, p).rref()
+    R = _from_flint(R, rows, cols)
+    return R, [int(np.flatnonzero(R[i])[0]) for i in range(rank)]
+
+
+def inverse(G: np.ndarray, p: int) -> np.ndarray:
+    n = G.shape[0]
+    if HAVE_FLINT:
+        return _from_flint(_to_flint(G, p).inv(), n, n)
+    R, piv = _rref_numpy(np.hstack([G, np.eye(n, dtype=np.int64)]), p)
+    assert piv == list(range(n)), "singular"
+    return R[:, n:]
+
+
+def _matmul(a: np.ndarray, b: np.ndarray, p: int) -> np.ndarray:
+    """Exact a @ b mod p through float64 BLAS: every partial sum is below inner * p^2 < 2^53."""
+    assert a.shape[1] * (p - 1) ** 2 < 2 ** 53
+    return (a.astype(np.float64) @ b.astype(np.float64)).astype(np.int64) % p
+
+
+def _kernel_numpy(mat: np.ndarray, p: int):
+    a, pivots = _rref_numpy(mat, p)
+    cols = a.shape[1]
     pivot_set = set(pivots)
     for free in (c for c in range(cols) if c not in pivot_set):
         v = np.zeros(cols, dtype=np.int64)
@@ -404,12 +469,103 @@ def _kernel_numpy(mat: np.ndarray, p: int):
         yield v
 
 
+def row_spans(mat: np.ndarray, chunk: int = 2048) -> tuple[np.ndarray, np.ndarray]:
+    """First and last nonzero column of every row (-1 for a zero row)."""
+    first, last = np.full(mat.shape[0], -1), np.full(mat.shape[0], -1)
+    for lo in range(0, mat.shape[0], chunk):
+        nz = mat[lo: lo + chunk] != 0
+        has = nz.any(axis=1)
+        first[lo: lo + chunk] = np.where(has, nz.argmax(axis=1), -1)
+        last[lo: lo + chunk] = np.where(has, mat.shape[1] - 1 - nz[:, ::-1].argmax(axis=1), -1)
+    return first, last
+
+
+def _kernel_frontal(mat: np.ndarray, p: int, block: int = 512):
+    """Frontal elimination for a banded matrix, exact mod p.
+
+    Columns are taken in chunks [c0, c0 + block). Every row whose first nonzero lies in
+    the chunk is brought into the dense front F, so the chunk's columns are fully summed:
+    no row outside F touches them. In the chunk's leading block L, independent rows P
+    and columns C with L[P][:, C] invertible are found, the other rows are cleared by
+    one rank-|P| update (float64 BLAS, exact), and the rows P are stored. Row
+    operations preserve the kernel, so this is correct for any matrix; the band only
+    makes it fast. A kernel vector is one free column set to 1, then back-substitution
+    through the stored blocks in reverse."""
+    rows, cols = mat.shape
+    first, last = row_spans(mat)
+    order = np.argsort(np.where(first < 0, cols, first), kind="stable")
+    order = order[first[order] >= 0]
+    blocks: list[tuple[int, np.ndarray, np.ndarray, np.ndarray]] = []
+    pivot = np.zeros(cols, dtype=bool)
+    F, c0, ptr = np.zeros((0, 0), dtype=np.int64), 0, 0
+    while c0 < cols:
+        lead = min(c0 + block, cols)
+        stop = ptr + int(np.searchsorted(first[order[ptr:]], lead))
+        new, ptr = order[ptr:stop], stop
+        end = max(c0 + F.shape[1], lead, int(last[new].max()) + 1 if len(new) else 0)
+        G = np.zeros((F.shape[0] + len(new), end - c0), dtype=np.int64)
+        G[: F.shape[0], : F.shape[1]] = F
+        if len(new):
+            G[F.shape[0]:] = mat[new, c0:end]
+        F, b = G, lead - c0
+        if F.shape[0]:
+            L = F[:, :b]
+            _, prow = rref(L.T, p)                       # independent rows of L
+            if prow:
+                Lp = L[prow]
+                _, C = rref(Lp, p)                       # columns making Lp[:, C] invertible
+                Ginv = inverse(Lp[:, C], p)
+                others = np.setdiff1d(np.arange(F.shape[0]), prow)
+                X = _matmul(L[others][:, C], Ginv, p)    # L[others] = X L[prow]
+                rest = (F[others, b:] - _matmul(X, F[prow, b:], p)) % p
+                blocks.append((c0, F[prow].astype(np.int8 if p < 128 else np.int64),
+                               np.array(C), Ginv.astype(np.int8 if p < 128 else np.int64)))
+                pivot[c0 + np.array(C)] = True
+            else:
+                rest = F[:, b:]
+            F = rest[rest.any(axis=1)] if rest.size else np.zeros((0, max(end - lead, 0)), dtype=np.int64)
+        else:
+            F = np.zeros((0, max(end - lead, 0)), dtype=np.int64)
+        c0 = lead
+    free = np.flatnonzero(~pivot)
+    V = np.zeros((cols, len(free)), dtype=np.int64)          # all kernel vectors at once
+    V[free, np.arange(len(free))] = 1
+    for c0, Fp, C, Ginv in reversed(blocks):
+        seg = V[c0: c0 + Fp.shape[1]].copy()
+        seg[C] = 0
+        V[c0 + C] = (-_matmul(Ginv, _matmul(Fp, seg, p), p)) % p
+    yield from V.T
+
+
 def assemble(f: Poly, P: Params, v: np.ndarray) -> Poly:
     p, J, A = P.p, P.J, P.A
     g = power(f, P.c, p)
-    r = [norm(v[j * A:(j + 1) * A].tolist(), p) for j in range(J)]
-    s = [norm(v[J * A + j * A: J * A + (j + 1) * A].tolist(), p) for j in range(J)]
+    r = [norm(v[[column(P, 0, j, t) for t in range(A)]].tolist(), p) for j in range(J)]
+    s = [norm(v[[column(P, 1, j, t) for t in range(A)]].tolist(), p) for j in range(J)]
     return reduce(lambda acc, j: add(acc, shift(add(r[j], mul(s[j], g, p), p), P.q * j), p), range(J), ())
+
+
+def least_degree(basis: np.ndarray, P: Params) -> np.ndarray:
+    """The kernel vector whose highest-degree unknown is lowest: unknown (kind, j, t)
+    contributes x^{qj + t + kind cm} to R, so echelonize with columns by degree
+    descending and take the last row; only a window of the highest-degree columns is
+    echelonized, together with I to record the combination. deg R is at most that degree, and the choice is
+    canonical (independent of the backend's basis)."""
+    if len(basis) == 0:
+        raise ArithmeticError("trivial kernel")
+    J, A = P.J, P.A
+    weight = np.empty(P.unknowns, dtype=np.int64)
+    for kind in (0, 1):
+        for j in range(J):
+            weight[[column(P, kind, j, t) for t in range(A)]] = P.q * j + np.arange(A) + kind * P.c * P.m
+    order = np.argsort(-weight, kind="stable")
+    K, width = len(basis), 2 * len(basis)
+    while True:  # [H | I] in RREF: last row = x H with x the transform, zero left of its pivot
+        width = min(width, P.unknowns)
+        R, piv = rref(np.hstack([basis[:, order[:width]], np.eye(K, dtype=np.int64)]), P.p)
+        if piv[K - 1] < width or width == P.unknowns:
+            return _matmul(R[K - 1, width:][None, :], basis, P.p)[0]
+        width *= 2
 
 
 @cache
@@ -418,7 +574,8 @@ def stepanov(f: Poly, p: int, eps: int, n: int = 1, params: Params | None = None
     P = params or choose_params(p, deg(f), n)
     if P is None:
         raise ValueError(f"no feasible Stepanov parameters for q = {p}^{n}")
-    R = next(R for R in (assemble(f, P, v) for v in kernel(condition_matrix(f, P, eps), p, backend)) if R)
+    basis = np.array(list(kernel(condition_matrix(f, P, eps), p, backend)), dtype=np.int64)
+    R = assemble(f, P, least_degree(basis, P))
     cert = Certificate(P, eps, R, len(level_set(f, p, eps, n)))
     if not cert.verify(f):
         raise AssertionError(f"Stepanov certificate failed verification for q = {p}^{n}, eps = {eps}")

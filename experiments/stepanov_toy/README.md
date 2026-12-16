@@ -6,8 +6,8 @@ reported to be modelled on it.
 
 ```
 cd experiments/stepanov_toy
-python3 -m unittest -v     # 44 tests: ~25 s with FLINT, ~50 s without (2 skipped)
-python3 report.py          # figure.svg + results.md, about 4 min
+python3 -m unittest -v     # 46 tests: ~40 s with FLINT, ~100 s without (2 skipped)
+python3 report.py          # figure.svg + results.md, about 10 min
 ```
 
 Dependencies: Python ≥ 3.10 and numpy. Optional: `python-flint`
@@ -179,7 +179,7 @@ first n with |sₙ| > Uₙ. If none survive, the true L satisfies RH.
 
 | tier | `bound=` | Uₙ from | assumes |
 |---|---|---|---|
-| certified | `a_q_bound` | computed R, `Certificate.verify` passed | nothing beyond the derivation; but q ≲ 1000 with FLINT, ≲ 400 without |
+| certified | `a_q_bound` | computed R, `Certificate.verify` passed | nothing beyond the derivation; but ≤ 60,000 unknowns (q = 2187 in genus 2) |
 | theorem | `a_q_bound_theorem` | parameter count: ⌊deg_bound / M⌋ | Stepanov's lemma (below); any n, integer arithmetic |
 
 **Stepanov's lemma.** Let f be squarefree and non-constant, with
@@ -219,35 +219,57 @@ candidates have a real root pair with |α|/√p ≈ 1.0095. They need
 (1.0095)ⁿ to exceed the Stepanov constant (about 9), which first happens
 at n = 310, i.e. q = 7³¹⁰. Only the theorem tier reaches that.
 
-The certified tier alone is **inconclusive** in genus 2. With FLINT
-(q ≤ 729) 4, 14 and 128 candidates survive at p = 3, 5 and 7; with numpy
-(q ≤ 343) it was 6, 42 and 128. The p = 3 survivors show the gap:
+The certified tier alone is **inconclusive** in genus 2. With frontal
+elimination (q ≤ 2187 at p = 3) 2, 14 and 128 candidates survive at
+p = 3, 5 and 7; with dense FLINT (q ≤ 729) it was 4, 14 and 128, and with
+numpy (q ≤ 343) 6, 42 and 128. At p = 3:
 
-- (±3, 4) has |s₇| = 339, so it needs a certified U₇ below that, at q = 2187;
-- (±1, −3) first exceeds the certified constant at |s₈| = 607, at q = 6561.
-
-The q = 2187 system has about 41,000 unknowns, and a dense 41k × 41k matrix
-mod p needs about 14 GB.
+- (±3, 4) is now excluded: |s₇| = 339 > U₇ = 262, certified at q = 2187
+  (41,458 unknowns; for ε = 1, deg R = 42,795 against the parameter bound 45,921).
+- (±1, −3) survives. It first breaks the bound at |s₈| = 607, and the
+  parameter count at q = 6561 gives only U₈ = 732. If the least-degree
+  saving seen at q = 2187 (7% of deg R) carried over, U₈ would fall to
+  about 240, but that is an extrapolation, and the 216,348-unknown system
+  is out of memory reach here.
 
 ### Kernel backends
 
-`kernel(mat, p, backend)` returns a basis of the kernel mod p. There are two
-backends:
+`kernel(mat, p, backend)` returns a basis of the kernel mod p. There are three
+backends, chosen by size (`default_backend(unknowns)`):
 
-- **`flint`** (default when python-flint is installed): `nmod_mat.nullspace`.
-- **`numpy`**: our own reduced row echelon form.
+- **`flint`** (≤ 12,000 unknowns, when python-flint is installed): `nmod_mat.nullspace`.
+- **`numpy`** (≤ 4,000): our own reduced row echelon form.
+- **`frontal`** (≤ 60,000): block elimination along the band, below.
 
-Both are exact, and a test checks that they give kernels of the same
-dimension. They may return different bases, and certified bounds use the
-actual deg R, so `results.md` records which backend produced it; every
-certificate is verified either way.
+All are exact, and tests check that they give kernels of the same
+dimension. They return different bases, so `stepanov` takes the canonical
+element: the kernel vector whose highest-degree unknown is lowest
+(`least_degree`). R, and so every certified bound, is the same whatever the
+backend; a test checks this. Every certificate is verified.
 
-Above `certified_capacity()` unknowns (12,000 for FLINT, 4,000 for numpy),
-`a_q_bound` returns the trivial bound. That is sound but useless, so the
-tier never guesses past what it computed.
+**Band structure.** Column (kind, j, t), the t-th coefficient of rⱼ or sⱼ, is
+stored at (2t + kind)·J + j. Since Dⁱxᵗ is a monomial, that column meets
+block k of the conditions only at degrees t − k … t − k + km, so ordering
+by t first makes the matrix banded: at q = 2187 every row spans at most
+7,145 of 41,458 columns. The matrix is int8 for p < 128 (1.7 GB there).
 
-At q = 729 in genus 2 (8,688 unknowns), one certificate takes about 40 s
-(about 29 s of it in FLINT's nullspace) and peaks at 3 GB. 𝔽_q addition
+**Frontal elimination** (`_kernel_frontal`). Columns are taken in chunks of
+512. Every row starting in the chunk joins a dense front, so no row outside
+the front touches the chunk. Independent rows P and columns C of the chunk
+with L[P, C] invertible come from two small RREFs; the other front rows are
+cleared by one rank-|P| update, done exactly in float64 BLAS (every partial
+sum is below 2⁵³), and the P rows are stored. Kernel vectors are all free
+columns at once, back-substituted through the stored blocks in reverse.
+Only row operations are used, so the result is exact for any matrix; the
+band only makes it fast.
+
+Above `certified_capacity()` unknowns (60,000), `a_q_bound` returns the
+trivial bound. That is sound but useless, so the tier never guesses past
+what it computed.
+
+In genus 2 at p = 3, one certificate takes about 12 s at q = 729 (8,688
+unknowns, 0.4 GB; dense FLINT took 40 s and 3 GB) and about 3.5 min at
+q = 2187 (41,458 unknowns, about 3 GB peak). 𝔽_q addition
 works on digit vectors, so the field uses O(q) memory rather than a q²
 table.
 
@@ -259,8 +281,10 @@ table.
   `amplify` assumes it.
 - **The theorem tier assumes Stepanov's lemma.** Its proof is above, but
   the code does not check it.
-- **Size.** Dense elimination keeps the certified tier at q ≲ 1000 with FLINT
-  and q ≲ 400 without; memory, not time, is the limit.
+- **Size.** Frontal elimination holds the whole int8 matrix, so memory
+  grows like (unknowns)²: 60,000 unknowns is about 3.6 GB, and q = 6561 in
+  genus 2 (216,348 unknowns) would need about 47 GB. Assembling only a band
+  of rows at a time would remove that, leaving the front (about 7k × 21k there).
   The theorem tier has no such limit; its cost is the box, which grows like
   p^{g(g+1)/2}. Genus 3 at p = 11 takes minutes.
 - **Display only.** `frobenius_angle` and `radius_bound` are genus 1 and
