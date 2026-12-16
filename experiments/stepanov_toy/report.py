@@ -9,11 +9,15 @@ both on the normalised scale (|S| - p/2) / sqrt(p).
 """
 from math import cos, pi, sin, sqrt
 
-from stepanov import a_p, a_q, a_q_bound, amplify, frobenius_angle, stepanov
+from stepanov import a_p, a_q, a_q_bound, a_q_bound_theorem, amplify, frobenius_angle, stepanov
 
 F = (1, 1, 0, 1)
 STEPANOV_PRIMES = (53, 71, 101, 131, 151, 181, 211, 251, 307)
 AMPLIFY = ((3, 5), (5, 3), (7, 3), (11, 2), (13, 2), (17, 2))
+CURVES = (('x³ + x + 1', F, (5, 7, 11, 13), 100),
+          ('x⁵ + 2x⁴ + 1', (1, 0, 0, 0, 2, 1), (3, 5, 7, 11, 13), 100),
+          ('x⁷ + x⁶ + 1', (1, 0, 0, 0, 0, 0, 1, 1), (3, 5, 7), 1000))
+CERTIFIED_GENUS2 = ((3, 5), (5, 3), (7, 3))  # largest n with q <= 343
 CIRCLE_PRIMES = (101, 103, 107, 109, 113)
 
 
@@ -95,9 +99,30 @@ def amplification_table() -> str:
         r = amplify(F, p, top)
         out += [f'| {p} | {n} | {p ** n} | {U} | {abs(a_q(F, p, n))} | {U / sqrt(p ** n):.2f} | {r.radius_bound(n):.3f} |'
                 for n, U in r.bounds.items()]
-        wit = ', '.join(f'{a}: {n}' for a, n in sorted(r.witnesses.items())) or '—'
-        verdicts.append(f'| {p} | {a_p(F, p)} | {list(r.candidates) or "none"} | {wit} | {"yes" if r.conclusive else "no"} |')
+        wit = ', '.join(f'{-c[0]}: {n}' for c, n in sorted(r.witnesses.items())) or '—'
+        verdicts.append(f'| {p} | {a_p(F, p)} | {[-c[0] for c in r.candidates] or "none"} | {wit} | {"yes" if r.conclusive else "no"} |')
     return '\n'.join(out + verdicts) + '\n'
+
+
+def genus_table() -> str:
+    """Theorem tier for genus 1-3, and the certified tier where it is inconclusive."""
+    out = ['', '## Higher genus', '',
+           'y² = f(x), deg f = 2g + 1. Box: integer L-polynomials (c_1..c_g) with |s_n| ≤ U_n for n ≤ g. '
+           'Candidates: those violating RH (exact Sturm test). Theorem tier: U_n from the parameter count and '
+           "Stepanov's lemma. Conclusive = every candidate has a witness n with |s_n| > U_n.", '',
+           '| f | g | p | box | RH-violating candidates | last witness n | conclusive |', '|---|---|---|---|---|---|---|']
+    for name, f, primes, top in CURVES:
+        for p in primes:
+            r = amplify(f, p, top, bound=a_q_bound_theorem)
+            last = max(r.witnesses.values(), default='—')
+            out.append(f'| {name} | {r.g} | {p} | {r.box_size} | {len(r.candidates)} | {last} | '
+                       f'{"yes" if r.conclusive else f"no ({len(r.survivors)} left at n ≤ {top})"} |')
+    out += ['', 'Certified tier (computed certificates only, q ≤ 343), genus 2:', '',
+            '| p | n ≤ | U_1..U_n | candidates | survivors |', '|---|---|---|---|---|']
+    for p, top in CERTIFIED_GENUS2:
+        r = amplify(CURVES[1][1], p, top)
+        out.append(f'| {p} | {top} | {list(r.bounds.values())} | {len(r.candidates)} | {len(r.survivors)} |')
+    return '\n'.join(out) + '\n'
 
 
 if __name__ == '__main__':
@@ -105,5 +130,5 @@ if __name__ == '__main__':
     with open('figure.svg', 'w') as fh:
         fh.write(svg(circle_points(), rows))
     with open('results.md', 'w') as fh:
-        fh.write('# Stepanov certificates for y² = x³ + x + 1\n\n' + table(rows) + amplification_table())
+        fh.write('# Stepanov certificates for y² = x³ + x + 1\n\n' + table(rows) + amplification_table() + genus_table())
     print(open('results.md').read())

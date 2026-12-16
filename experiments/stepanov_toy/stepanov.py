@@ -39,8 +39,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import cache, reduce
-from itertools import product
-from math import acos, comb, sqrt
+from itertools import count, islice, product
+from fractions import Fraction
+from math import acos, comb, isqrt, sqrt
 
 import numpy as np
 
@@ -102,6 +103,23 @@ def divexact(a: Poly, b: Poly, p: int) -> Poly:
             rem[i + j] = (rem[i + j] - t * bj) % p
     assert not any(rem), "division not exact"
     return norm(q, p)
+
+
+def remainder(a: Poly, b: Poly, p: int) -> Poly:
+    rem, inv = list(a), pow(b[-1], -1, p)
+    for i in reversed(range(len(a) - len(b) + 1)):
+        t = rem[i + len(b) - 1] * inv % p
+        for j, bj in enumerate(b):
+            rem[i + j] = (rem[i + j] - t * bj) % p
+    return norm(rem, p)
+
+
+def squarefree(f: Poly, p: int) -> bool:
+    """gcd(f, f') = 1 over F_p (so y^2 = f(x) is smooth in the affine plane)."""
+    a, b = f, hasse(f, 1, p)
+    while b:
+        a, b = b, remainder(a, b, p)
+    return deg(a) == 0
 
 
 def evaluate(a: Poly, x: int, p: int) -> int:
@@ -198,11 +216,6 @@ def frobenius_angle(f: Poly, p: int) -> float:
     return acos(max(-1.0, min(1.0, a_p(f, p) / (2 * sqrt(p)))))
 
 
-def frobenius_traces(a: int, p: int, top: int) -> tuple[int, ...]:
-    """s_0..s_top for the roots of x^2 - a x + p: s_n = a s_{n-1} - p s_{n-2}."""
-    return tuple(reduce(lambda s, _: s + [a * s[-1] - p * s[-2]], range(top - 1), [2, a]))[: top + 1]
-
-
 # --- Stepanov ----------------------------------------------------------------
 
 @dataclass(frozen=True)
@@ -243,15 +256,41 @@ class Params:
         return self.deg_bound // self.M
 
 
-def choose_params(p: int, m: int, n: int = 1) -> Params | None:
-    """Minimise the a-priori bound subject to unknowns > conditions; None if infeasible."""
+def least_J(q: int, m: int, A: int, M: int) -> int | None:
+    """Smallest J with 2JA > M(J + A - 1) + (m-1)M(M-1)/2 (unknowns > conditions).
+    The bound grows with J, so this J is optimal for the given M."""
+    den = 2 * A - M
+    if den <= 0:
+        return None
+    num = M * (A - 1) + (m - 1) * M * (M - 1) // 2
+    return max(1, num // den + 1)
+
+
+def params_for(p: int, m: int, n: int, M: int) -> Params | None:
     q = p ** n
-    A = (q - m) // 2  # Stepanov's non-vanishing range: deg r_j, s_j < (q - m)/2
-    feasible = [P for M in range(1, min(q, (q - 1) // 2 + 1))
-                for J in range(1, M + 1)
-                for P in (Params(p, n, m, J, A, M),)
-                if A > 0 and P.unknowns > P.conditions]
-    return min(feasible, key=lambda P: (P.bound, P.unknowns), default=None)
+    A = (q - m) // 2  # Stepanov's non-vanishing range: 2(A-1) + m < q
+    J = least_J(q, m, A, M) if A > 0 and 1 <= M <= min(q - 1, (q - 1) // 2) else None
+    return Params(p, n, m, J, A, M) if J else None
+
+
+def choose_params(p: int, m: int, n: int = 1) -> Params | None:
+    """Minimise the a-priori bound over M (J = least_J); None if infeasible.
+    Exhaustive for small q; for large q a grid around M ~ sqrt(q), refined locally.
+    Any feasible choice is sound: only the size of the bound depends on the search."""
+    q = p ** n
+    top = min(q - 1, (q - 1) // 2)
+    if top <= 20000:
+        Ms = range(1, top + 1)
+    else:
+        hi = min(top, 8 * isqrt(q) + 10)
+        Ms = sorted({max(1, hi * i // 4000) for i in range(1, 4001)})
+
+    def best(Ms):
+        return min((P for P in (params_for(p, m, n, M) for M in Ms) if P),
+                   key=lambda P: (P.bound, P.unknowns), default=None)
+
+    P = best(Ms)
+    return best(range(max(1, P.M - 2000), min(top, P.M + 2000) + 1)) if P and top > 20000 else P
 
 
 @dataclass(frozen=True)
@@ -346,55 +385,214 @@ def stepanov(f: Poly, p: int, eps: int, n: int = 1, params: Params | None = None
     return cert
 
 
+# --- zeta of the curve: Weil polynomials ------------------------------------
+#
+# L(T) = 1 + c_1 T + ... + c_{2g} T^{2g} = prod (1 - alpha_i T), with the
+# functional equation c_{g+k} = p^k c_{g-k} (an input: rationality of zeta),
+# and a_{p^n} = s_n = sum alpha_i^n (Newton). A coefficient vector is written
+# by its free half c = (c_1, ..., c_g).
+
+def genus(f: Poly) -> int:
+    m = deg(f)
+    if m < 3 or m % 2 == 0:
+        raise ValueError("odd degree >= 3 only (one point at infinity)")
+    return (m - 1) // 2
+
+
+def complete(c: tuple[int, ...], p: int) -> tuple[int, ...]:
+    """(1, c_1, ..., c_{2g}) from the free half, by the functional equation."""
+    g, full = len(c), (1,) + tuple(c)
+    return full + tuple(p ** k * full[g - k] for k in range(1, g + 1))
+
+
+def iter_power_sums(c: tuple[int, ...], p: int):
+    """s_1, s_2, ... of the roots, by Newton: s_n = -sum_{i<n} c_i s_{n-i} - n c_n."""
+    full = complete(c, p)
+    two_g = len(full) - 1
+    s: list[int] = []
+    for n in count(1):
+        tail = sum(full[i] * s[n - i - 1] for i in range(1, min(n - 1, two_g) + 1))
+        s.append(-tail - (n * full[n] if n <= two_g else 0))
+        yield s[-1]
+
+
+def power_sums(c: tuple[int, ...], p: int, top: int) -> tuple[int, ...]:
+    return tuple(islice(iter_power_sums(c, p), top))
+
+
+def l_polynomial(f: Poly, p: int) -> tuple[int, ...]:
+    """The true free half (c_1..c_g), from point counts over F_{p^n}, n <= g."""
+    g = genus(f)
+    s = [a_q(f, p, n) for n in range(1, g + 1)]
+    c: list[int] = []
+    for k in range(1, g + 1):
+        num = s[k - 1] + sum(c[i - 1] * s[k - i - 1] for i in range(1, k))
+        assert num % k == 0
+        c.append(-num // k)
+    return tuple(c)
+
+
+def weil_box(p: int, bounds: dict[int, int], g: int):
+    """Every integer free half c with |s_n(c)| <= U_n for n = 1..g (Newton, exact)."""
+    def extend(c: tuple[int, ...]):
+        k = len(c) + 1
+        if k > g:
+            yield c
+            return
+        s = power_sums(c + (0,) * (g - len(c)), p, k - 1)  # s_1..s_{k-1} depend on c_1..c_{k-1} only
+        T = sum(c[i - 1] * s[k - i - 1] for i in range(1, k))
+        U = bounds[k]
+        for ck in range(-((U + T) // k), (U - T) // k + 1):  # |-k c_k - T| <= U
+            yield from extend(c + (ck,))
+    yield from extend(())
+
+
+# --- exact RH test: all roots of P on |x| = sqrt p ----------------------------
+
+QPoly = tuple[Fraction, ...]  # rational coefficients, low -> high, trimmed
+
+
+def q_norm(a) -> QPoly:
+    a = [Fraction(x) for x in a]
+    while a and a[-1] == 0:
+        a.pop()
+    return tuple(a)
+
+
+def q_sub(a: QPoly, b: QPoly) -> QPoly:
+    n = max(len(a), len(b))
+    return q_norm((a[i] if i < len(a) else 0) - (b[i] if i < len(b) else 0) for i in range(n))
+
+
+def q_divmod(a: QPoly, b: QPoly) -> tuple[QPoly, QPoly]:
+    rem, quo = list(a), [Fraction(0)] * max(len(a) - len(b) + 1, 0)
+    for i in reversed(range(len(quo))):
+        t = rem[i + len(b) - 1] / b[-1]
+        quo[i] = t
+        for j, bj in enumerate(b):
+            rem[i + j] -= t * bj
+    return q_norm(quo), q_norm(rem)
+
+
+def q_gcd(a: QPoly, b: QPoly) -> QPoly:
+    while b:
+        a, b = b, q_divmod(a, b)[1]
+    return q_norm(x / a[-1] for x in a)
+
+
+def q_deriv(a: QPoly) -> QPoly:
+    return q_norm(k * a[k] for k in range(1, len(a)))
+
+
+def real_weil_polynomial(c: tuple[int, ...], p: int) -> QPoly:
+    """h with P(x) = x^g h(x + p/x): h = c_g + sum_k c_{g-k} D_k, where
+    D_k(x + p/x) = x^k + (p/x)^k, i.e. D_0 = 2, D_1 = t, D_k = t D_{k-1} - p D_{k-2}."""
+    g, full = len(c), (1,) + tuple(c)
+    D = reduce(lambda acc, _: acc + [q_sub((0,) + acc[-1], tuple(p * x for x in acc[-2]))],
+               range(g - 1), [q_norm((2,)), q_norm((0, 1))])
+    terms = [tuple(full[g - k] * x for x in D[k]) for k in range(1, g + 1)] + [(full[g],)]
+    return reduce(lambda acc, t: q_sub(acc, tuple(-x for x in t)), terms, ())
+
+
+def sign_at_2sqrtp(a: QPoly, p: int, side: int) -> int:
+    """Exact sign of a(side * 2 sqrt p) = A + B sqrt p, A, B rational."""
+    A = sum(x * (2 * side) ** k * p ** (k // 2) for k, x in enumerate(a) if k % 2 == 0)
+    B = sum(x * (2 * side) ** k * p ** (k // 2) for k, x in enumerate(a) if k % 2 == 1)
+    sa, sb = (A > 0) - (A < 0), (B > 0) - (B < 0)
+    if sa == sb or sb == 0:
+        return sa
+    if sa == 0:
+        return sb
+    return sa if A * A > B * B * p else (sb if A * A < B * B * p else 0)
+
+
+def is_weil(c: tuple[int, ...], p: int) -> bool:
+    """All roots of P on |x| = sqrt p  iff  all roots of h real and in [-2 sqrt p, 2 sqrt p].
+    Exact: squarefree part, boundary factor t^2 - 4p removed, then a Sturm count."""
+    h = real_weil_polynomial(c, p)
+    sqf = q_divmod(h, q_gcd(h, q_deriv(h)))[0] if len(h) > 2 else h
+    boundary = q_norm((-4 * p, 0, 1))
+    quo, rem = q_divmod(sqf, boundary)
+    sqf = quo if not rem else sqf  # t^2 - 4p irreducible: both endpoints are roots or neither
+    if len(sqf) <= 1:
+        return True
+    seq = [sqf, q_deriv(sqf)]
+    while len(seq[-1]) > 1:
+        r = q_divmod(seq[-2], seq[-1])[1]
+        if not r:
+            break
+        seq.append(tuple(-x for x in r))
+
+    def changes(side: int) -> int:
+        signs = [s for s in (sign_at_2sqrtp(q, p, side) for q in seq) if s]
+        return sum(a != b for a, b in zip(signs, signs[1:]))
+
+    return changes(-1) - changes(1) == len(sqf) - 1
+
+
 # --- amplification -----------------------------------------------------------
 
-def a_q_bound(f: Poly, p: int, n: int = 1) -> int:
-    """U_n >= |a_{p^n}|, without point counting:
-    |a_q| = | |S_-| - |S_+| | <= 2B - (q - z) <= 2B - q + m, from |S_+-| <= B and
-    |S_+| + |S_-| = q - z, z <= m; capped by the trivial |a_q| <= q."""
-    q, m = p ** n, deg(f)
-    if choose_params(p, m, n) is None:
-        return q
-    B = max(stepanov(f, p, e, n).bound for e in (1, -1))
+def _trace_bound(q: int, m: int, B: int) -> int:
+    """|a_q| = | |S_-| - |S_+| | <= 2B - (q - z) <= 2B - q + m, from |S_+-| <= B and
+    |S_+| + |S_-| = q - z with z <= m; capped by the trivial |a_q| <= q."""
     return min(q, 2 * B - q + m)
 
 
-def real_root_candidates(p: int, U: int) -> tuple[int, ...]:
-    """Integer traces a with |a| <= U whose Frobenius roots would be real (a^2 > 4p)."""
-    return tuple(a for a in range(-U, U + 1) if a * a > 4 * p)
+def a_q_bound(f: Poly, p: int, n: int = 1) -> int:
+    """Certified tier: U_n from computed, self-verified certificates (B = deg R // M)."""
+    q, m = p ** n, deg(f)
+    if choose_params(p, m, n) is None:
+        return q
+    return _trace_bound(q, m, max(stepanov(f, p, e, n).bound for e in (1, -1)))
+
+
+def a_q_bound_theorem(f: Poly, p: int, n: int = 1) -> int:
+    """Theorem tier: U_n from the parameter count alone (B = deg_bound // M).
+    Sound given Stepanov's non-vanishing lemma (README), which needs f squarefree
+    and 2(A-1) + m < q; the certified tier spot-checks it."""
+    q, m = p ** n, deg(f)
+    P = choose_params(p, m, n)
+    return q if P is None else _trace_bound(q, m, P.bound)
 
 
 @dataclass(frozen=True)
 class Amplification:
     p: int
-    bounds: dict[int, int]       # n -> U_n
-    candidates: tuple[int, ...]
-    witnesses: dict[int, int]    # excluded a -> n with |s_n(a)| > U_n
+    g: int
+    bounds: dict[int, int]                    # n -> U_n
+    box_size: int                             # integer free halves with |s_n| <= U_n, n <= g
+    candidates: tuple[tuple[int, ...], ...]   # those in the box violating RH
+    witnesses: dict[tuple[int, ...], int]     # excluded c -> n with |s_n(c)| > U_n
 
     @property
-    def excluded(self) -> tuple[int, ...]:
-        return tuple(sorted(self.witnesses))
-
-    @property
-    def survivors(self) -> tuple[int, ...]:
-        return tuple(a for a in self.candidates if a not in self.witnesses)
+    def survivors(self) -> tuple[tuple[int, ...], ...]:
+        return tuple(c for c in self.candidates if c not in self.witnesses)
 
     @property
     def conclusive(self) -> bool:
-        """True iff every real-root trace is excluded, i.e. a_p^2 < 4p: |alpha| = sqrt p."""
+        """True iff every RH-violating candidate is excluded: all |alpha_i| = sqrt p."""
         return not self.survivors
 
     def radius_bound(self, n: int) -> float:
-        """Display only: |alpha| / sqrt(p) <= this, from |alpha|^n - (p/|alpha|)^n <= U_n."""
+        """Display only, genus 1: |alpha| / sqrt(p) <= this, from |alpha|^n - (p/|alpha|)^n <= U_n."""
         U, pn = self.bounds[n], self.p ** n
         return ((U + sqrt(U * U + 4 * pn)) / 2) ** (1 / n) / sqrt(self.p)
 
 
-def amplify(f: Poly, p: int, top: int) -> Amplification:
-    bounds = {n: a_q_bound(f, p, n) for n in range(1, top + 1)}
-    candidates = real_root_candidates(p, bounds[1])
-    witnesses = {a: n for a in candidates
-                 for s in (frobenius_traces(a, p, top),)
-                 for n in (next((n for n in range(1, top + 1) if abs(s[n]) > bounds[n]), None),)
-                 if n is not None}
-    return Amplification(p, bounds, candidates, witnesses)
+def amplify(f: Poly, p: int, top: int, bound=a_q_bound) -> Amplification:
+    """Exclude every RH-violating integer L-polynomial allowed by U_1..U_g, using
+    |s_n| > U_n for some n <= top. `bound` is a_q_bound (certified) or
+    a_q_bound_theorem (parameter count + Stepanov's lemma)."""
+    if not squarefree(f, p):
+        raise ValueError(f"f is not squarefree mod {p}")
+    g = genus(f)
+    U = cache(lambda n: bound(f, p, n))  # lazy: large n only for late survivors
+
+    def witness(c):
+        return next((n for n, s in zip(range(1, top + 1), iter_power_sums(c, p)) if abs(s) > U(n)), None)
+
+    box = tuple(weil_box(p, {n: U(n) for n in range(1, g + 1)}, g))
+    candidates = tuple(c for c in box if not is_weil(c, p))
+    witnesses = {c: n for c in candidates for n in (witness(c),) if n is not None}
+    used = max([g, *witnesses.values()] + ([top] if len(witnesses) < len(candidates) else []))
+    return Amplification(p, g, {n: U(n) for n in range(1, used + 1)}, len(box), candidates, witnesses)

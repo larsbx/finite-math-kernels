@@ -1,4 +1,4 @@
-# Stepanov toy: RH for y² = f(x) over 𝔽_q, with amplification
+# Stepanov toy: RH for y² = f(x) over 𝔽_q, any genus, with amplification
 
 This is the finite-field skeleton of the auxiliary-polynomial route to RH.
 Lattice and Hadamard-covolume arguments of the Alpöge–Claude kind are
@@ -6,8 +6,8 @@ reported to be modelled on it.
 
 ```
 cd experiments/stepanov_toy
-python3 -m unittest -v     # 21 tests, about 5 s
-python3 report.py          # figure.svg + results.md, about 3 min
+python3 -m unittest -v     # 35 tests, about 45 s
+python3 report.py          # figure.svg + results.md, about 4 min
 ```
 
 Dependencies: Python ≥ 3.10 and numpy. The SVG is written by hand.
@@ -15,7 +15,8 @@ Dependencies: Python ≥ 3.10 and numpy. The SVG is written by hand.
 Status: an exploratory experiment, outside the kernel and not wired into
 `pixi run test`. It promotes no claim. All arithmetic deciding the
 certificates is exact: linear algebra mod p, 𝔽_q table arithmetic and
-integer recurrences. Floats appear only in `frobenius_angle` and
+integer recurrences, plus Sturm sequences over ℚ with signs decided exactly
+in ℚ(√p). Floats appear only in `frobenius_angle` and
 `Amplification.radius_bound`, which are used for display.
 
 ## The statement
@@ -102,6 +103,8 @@ Let Uₙ = min(q, 2B − q + m) ≥ |a_{pⁿ}|. It comes from the Stepanov bound
 over 𝔽_{pⁿ} alone; no points are counted. The roots α, β of x² − a_p x + p
 are real exactly when a_p² > 4p, and then |α| > √p. So:
 
+This section is the genus-1 case. For genus ≥ 2, see "Higher genus" below.
+
 1. List the candidates a ∈ ℤ with a² > 4p and |a| ≤ U₁.
 2. For each candidate, run sₙ = a sₙ₋₁ − p sₙ₋₂ with s₀ = 2, s₁ = a. If
    a = a_p, then sₙ = a_{pⁿ}, so |sₙ| > Uₙ for any n rules a out.
@@ -125,13 +128,88 @@ Results for y² = x³ + x + 1 (from `results.md`):
 Each of these rows is a certificate of |α| = √p that does not count points
 over 𝔽_p.
 
+## Higher genus
+
+Take C : y² = f(x) with f squarefree of odd degree m = 2g + 1, so C has
+one point at infinity and a_q = −Σ_x χ_q(f(x)) still holds. Stepanov's
+construction is unchanged; only m enters the constants.
+
+**Zeta.** L(T) = 1 + c₁T + … + c_{2g}T^{2g} = ∏(1 − αᵢT), with the
+functional equation c_{g+k} = p^k c_{g−k}, and a_{pⁿ} = sₙ = Σαᵢⁿ. Newton's
+identities link the free half (c₁…c_g) to s₁…s_g, and give every sₙ by
+recurrence (`power_sums`). `l_polynomial` recovers the true L from counts
+over 𝔽_{pⁿ} for n ≤ g; the tests check that it predicts the counts for n > g.
+
+**Exact RH test (`is_weil`).** Write P(x) = x^{2g}L(1/x) = x^g h(x + p/x),
+where h = c_g + Σ_k c_{g−k} D_k and D_k(x + p/x) = x^k + (p/x)^k
+(D₀ = 2, D₁ = t, D_k = tD_{k−1} − pD_{k−2}). Then every |αᵢ| = √p exactly
+when every root of h is real and lies in [−2√p, 2√p]. The test:
+
+- takes the squarefree part of h;
+- removes the factor t² − 4p if it divides. It is irreducible, so either
+  both endpoints are roots or neither is;
+- counts the distinct real roots in (−2√p, 2√p) with a Sturm sequence,
+  deciding each sign at ±2√p exactly as the sign of A + B√p with A, B ∈ ℚ.
+
+**Amplification.** `weil_box` lists every integer free half whose power
+sums obey |sₙ| ≤ Uₙ for n ≤ g; the true L is in it. The candidates are the
+members of the box that fail `is_weil`. Each candidate is ruled out by the
+first n with |sₙ| > Uₙ. If none survive, the true L satisfies RH.
+
+### Two tiers for Uₙ
+
+| tier | `bound=` | Uₙ from | assumes |
+|---|---|---|---|
+| certified | `a_q_bound` | computed R, `Certificate.verify` passed | nothing beyond the derivation; but q ≲ 400 |
+| theorem | `a_q_bound_theorem` | parameter count: ⌊deg_bound / M⌋ | Stepanov's lemma (below); any n, integer arithmetic |
+
+**Stepanov's lemma.** Let f be squarefree and non-constant, with
+2(A − 1) + m < q. If Σⱼ (rⱼ + sⱼg) x^{qj} = 0 with deg rⱼ, deg sⱼ < A, then
+every rⱼ and sⱼ is 0. So any nonzero kernel vector gives R ≠ 0, and the
+parameter count alone bounds |S_ε|.
+
+*Proof.* Put R₁ = Σrⱼx^{qj} and R₂ = Σsⱼx^{qj}, so that R₁ = −gR₂.
+Multiplying by f and squaring gives f·R₁² = f^{q+1}·R₂². Since
+f ∈ 𝔽_p[x], f^q = f(x^q). Write ρ(x, Y) = ΣrⱼYʲ and σ(x, Y) = ΣsⱼYʲ.
+Because 2(A − 1) + m < q, both sides are in canonical base-x^q form, so
+f(x)·ρ² = f(Y)·σ² in 𝔽_p[x, Y]. An irreducible factor of the squarefree
+f(x) appears to an odd power on the left and an even power on the right.
+That is a contradiction unless ρ = σ = 0. ∎
+
+The certified tier spot-checks the lemma: every computed R is nonzero and
+verified. The fast `choose_params` takes, for each M, the least feasible J
+in closed form (`least_J`). A test shows it matches the exhaustive search
+on small cases.
+
+### Results (theorem tier, from `results.md`)
+
+| curve | g | p | RH-violating candidates | last witness n | conclusive |
+|---|---|---|---|---|---|
+| x³ + x + 1 | 1 | 5–13 | 2–12 | ≤ 5 | yes |
+| x⁵ + 2x⁴ + 1 | 2 | 3, 5, 7, 11, 13 | 22 … 2850 | 10 … 50 | yes |
+| x⁷ + x⁶ + 1 | 3 | 3, 5, 7 | 743 … 116382 | 63, 108, 310 | yes |
+
+The last witnesses are the near-misses. At p = 7 in genus 3, four
+candidates have a real root pair with |α|/√p ≈ 1.0095. They need
+(1.0095)ⁿ to exceed the Stepanov constant (about 9), which first happens
+at n = 310, i.e. q = 7³¹⁰. Only the theorem tier reaches that.
+
+The certified tier alone is **inconclusive** in genus 2 at q ≲ 343:
+6, 42 and 128 candidates survive at p = 3, 5 and 7. With deg f = 5,
+Uₙ/√q ≈ 9, so the survivors need n ≈ 10 or more.
+
 ## Inputs and limits
 
-- **Input, not proved here.** That the zeta function is rational, i.e.
-  αβ = p and a_{pⁿ} = αⁿ + βⁿ. The tests confirm it by counting for the
-  primes and degrees used, but `amplify` assumes it.
-- **Size.** Dense Gaussian elimination keeps q ≲ 400. Each prime needs
-  only a few extensions, but making C^{1/n} itself close to 1 needs much
-  larger n.
-- **Higher genus** (deg f ≥ 5). The code accepts any squarefree f, but
-  `a_q`, `amplify` and `frobenius_angle` assume an elliptic curve.
+- **Input, not proved here.** That the zeta function is rational, with its
+  functional equation: c_{g+k} = p^k c_{g−k} and a_{pⁿ} = Σαᵢⁿ. The tests
+  confirm it by counting for the curves, primes and degrees used, but
+  `amplify` assumes it.
+- **The theorem tier assumes Stepanov's lemma.** Its proof is above, but
+  the code does not check it.
+- **Size.** Dense Gaussian elimination keeps the certified tier at q ≲ 400.
+  The theorem tier has no such limit; its cost is the box, which grows like
+  p^{g(g+1)/2}. Genus 3 at p = 11 takes minutes.
+- **Odd degree only.** An even-degree model has 0 or 2 points at infinity,
+  which changes a_q by χ_q(leading coefficient). That is not implemented.
+- **Display only.** `frobenius_angle` and `radius_bound` are genus 1 and
+  use floats.
