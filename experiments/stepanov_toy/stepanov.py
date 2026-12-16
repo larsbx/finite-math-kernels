@@ -1,39 +1,46 @@
-"""Stepanov's method for y^2 = f(x) over F_p.
+"""Stepanov's method for y^2 = f(x) over F_q, q = p^n, with the amplification step.
 
 A finite-field toy of the auxiliary-polynomial / lattice route to RH.
 
-Setting.  p odd prime, f in F_p[x] squarefree of degree m, c = (p-1)/2,
-g = f^c, so g(x) = chi(f(x)) (Euler). For eps in {+1,-1}:
+Setting.  f in F_p[x] squarefree of degree m, q = p^n odd, c = (q-1)/2,
+g = f^c, so g(x) = chi_q(f(x)) for x in F_q. For eps in {+1,-1}:
 
-    S_eps = { x in F_p : g(x) = eps }.
+    S_eps = { x in F_q : g(x) = eps }.
 
 Auxiliary polynomial.
 
-    R(x) = sum_{j<J} ( r_j(x) + s_j(x) g(x) ) x^{p j},   deg r_j, s_j < A.
+    R(x) = sum_{j<J} ( r_j(x) + s_j(x) g(x) ) x^{q j},   deg r_j, s_j < A.
 
-For 0 < k < p the Hasse derivative kills x^{pj}, and on S_eps we have
-x^p = x and f^c = eps. So for a in S_eps
+For 0 < k < q the Hasse derivative kills x^{qj} (Lucas), and on S_eps we have
+x^q = x and f^c = eps. So for a in S_eps
 
     f(a)^k (D^k R)(a) = P_k(a),
     P_k = sum_j x^j ( f^k D^k r_j + eps * sum_i D^i s_j * f^i * h_{k-i} ),
 
-with D^n(f^c) = f^{c-n} h_n. If P_k = 0 as a polynomial for every k < M,
-then R vanishes to order >= M at every point of S_eps.
+with D^n(f^c) = f^{c-n} h_n. Requiring P_k = 0 for every k < M is a linear
+system with coefficients in F_p. Its size does not depend on S_eps, and an
+F_p solution is also an F_q solution. If unknowns exceed conditions,
 
-These are linear conditions on the coefficients of r_j, s_j. Their number
-does not depend on S_eps, and this is the whole trick. If unknowns exceed
-conditions, a nonzero solution exists, and
+    M |S_eps| <= deg R <= q(J-1) + A - 1 + c m,
 
-    M |S_eps| <= deg R <= p(J-1) + A - 1 + c m.
+which gives |S_eps| <= q/2 + O_m(sqrt q) and |a_q| <= U_n = 2B - q + m.
 
-Optimising (J, M) gives |S_eps| <= p/2 + O_m(sqrt p): the "1/2" in the
-exponent appears as a square root, as in Weil's |a_p| <= 2 sqrt p.
+Amplification.  Let alpha, beta be the Frobenius roots: alpha + beta = a_p,
+alpha beta = p (rationality of zeta; an input, not proved here), and
+a_{p^n} = alpha^n + beta^n =: s_n, with s_n = a_p s_{n-1} - p s_{n-2}.
+
+RH fails iff a_p^2 > 4p iff the roots are real with |alpha| > sqrt p. Each
+such integer candidate a, with |a| <= U_1, is excluded once some n has
+|s_n(a)| > U_n. If every candidate is excluded, a_p^2 < 4p, so alpha and
+beta are complex conjugates with alpha beta = p, i.e. |alpha| = sqrt p.
+All of this is exact integer arithmetic.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import reduce
-from math import acos, comb, isqrt, sqrt
+from functools import cache, reduce
+from itertools import product
+from math import acos, comb, sqrt
 
 import numpy as np
 
@@ -101,54 +108,99 @@ def evaluate(a: Poly, x: int, p: int) -> int:
     return reduce(lambda acc, coef: (acc * x + coef) % p, reversed(a), 0)
 
 
+# --- F_q, q = p^n -----------------------------------------------------------
+
+class GF:
+    """F_{p^n} = F_p[t]/(primitive modulus). Element <-> index sum d_i p^i of its
+    coordinates in the basis 1, t, ..., t^{n-1}, so the integer c < p is the
+    constant c. Multiplication via exp/log tables of the primitive element t."""
+
+    def __init__(self, p: int, n: int):
+        self.p, self.n, self.q = p, n, p ** n
+        weights = p ** np.arange(n)
+        digits = (np.arange(self.q)[:, None] // weights) % p
+        self.add_table = ((digits[:, None, :] + digits[None, :, :]) % p) @ weights
+        self.exp, self.log = self._tables(weights)
+
+    def _tables(self, weights):
+        p, n, q = self.p, self.n, self.q
+
+        def times_t(d, tail):
+            top = d[-1]
+            return tuple((lo - top * c) % p for lo, c in zip((0,) + d[:-1], tail))
+
+        one = (1,) + (0,) * (n - 1)
+        for tail in product(range(p), repeat=n):  # modulus x^n + sum tail_i x^i
+            if tail[0] == 0:
+                continue
+            powers = list(reduce(lambda acc, _: acc + [times_t(acc[-1], tail)], range(q - 2), [one]))
+            idx = np.array([int(np.dot(d, weights)) for d in powers])
+            if len(set(idx.tolist())) == q - 1 and times_t(powers[-1], tail) == one:
+                log = np.full(q, -1, dtype=np.int64)
+                log[idx] = np.arange(q - 1)
+                return idx, log
+        raise ValueError("no primitive modulus found")
+
+    def add(self, a, b):
+        return self.add_table[a, b]
+
+    def mul(self, a, b):
+        a, b = np.asarray(a), np.asarray(b)
+        out = self.exp[(self.log[a] + self.log[b]) % (self.q - 1)]
+        return np.where((a == 0) | (b == 0), 0, out)
+
+    def pow(self, a, e: int):
+        a = np.asarray(a)
+        return np.where(a == 0, 0 if e else 1, self.exp[(self.log[a] * e) % (self.q - 1)])
+
+    def chi(self, a):
+        """Quadratic character: 0 at 0, else (-1)^log."""
+        a = np.asarray(a)
+        return np.where(a == 0, 0, 1 - 2 * (self.log[a] % 2))
+
+    def evaluate(self, poly: Poly, xs):
+        """Evaluate an F_p-polynomial at an array of F_q points (Horner)."""
+        xs = np.asarray(xs)
+        return reduce(lambda acc, coef: self.add(self.mul(acc, xs), coef), reversed(poly), np.zeros_like(xs))
+
+
+@cache
+def field(p: int, n: int) -> GF:
+    return GF(p, n)
+
+
 # --- the curve y^2 = f(x) ---------------------------------------------------
 
-def chi(z: int, p: int) -> int:
-    """Legendre symbol, as an integer in {-1, 0, 1}."""
-    e = pow(z % p, (p - 1) // 2, p)
-    return -1 if e == p - 1 else e
+def chi_values(f: Poly, p: int, n: int = 1) -> np.ndarray:
+    K = field(p, n)
+    return K.chi(K.evaluate(f, np.arange(K.q)))
 
 
-def char_sum(f: Poly, p: int) -> int:
-    return sum(chi(evaluate(f, x, p), p) for x in range(p))
+def char_sum(f: Poly, p: int, n: int = 1) -> int:
+    return int(chi_values(f, p, n).sum())
 
 
-def level_set(f: Poly, p: int, eps: int) -> tuple[int, ...]:
-    return tuple(x for x in range(p) if chi(evaluate(f, x, p), p) == eps)
+def level_set(f: Poly, p: int, eps: int, n: int = 1) -> tuple[int, ...]:
+    return tuple(np.flatnonzero(chi_values(f, p, n) == eps).tolist())
+
+
+def a_q(f: Poly, p: int, n: int) -> int:
+    """Trace of Frobenius over F_{p^n}, by counting: #E(F_q) = q + 1 - a_q."""
+    return -char_sum(f, p, n)
 
 
 def a_p(f: Poly, p: int) -> int:
-    """Trace of Frobenius for an elliptic curve: #E(F_p) = p + 1 - a_p."""
-    return -char_sum(f, p)
+    return a_q(f, p, 1)
 
 
 def frobenius_angle(f: Poly, p: int) -> float:
-    """alpha = sqrt(p) e^{i theta}: the normalised eigenvalue on the unit circle."""
+    """alpha = sqrt(p) e^{i theta}: the normalised eigenvalue on the unit circle (plotting only)."""
     return acos(max(-1.0, min(1.0, a_p(f, p) / (2 * sqrt(p)))))
 
 
-def a_p2_by_counting(f: Poly, p: int) -> int:
-    """a_{p^2} by brute force over F_{p^2} = F_p[t]/(t^2 - n), n a non-residue."""
-    n = next(z for z in range(2, p) if chi(z, p) == -1)
-
-    def mul2(u, v):
-        return ((u[0] * v[0] + n * u[1] * v[1]) % p, (u[0] * v[1] + u[1] * v[0]) % p)
-
-    def pow2(u, e):
-        r = (1, 0)
-        while e:
-            r, u, e = (mul2(r, u) if e & 1 else r), mul2(u, u), e >> 1
-        return r
-
-    def f_at(x):
-        return reduce(lambda acc, coef: ((mul2(acc, x)[0] + coef) % p, mul2(acc, x)[1]), reversed(f), (0, 0))
-
-    def chi2(z):
-        if z == (0, 0):
-            return 0
-        return 1 if pow2(z, (p * p - 1) // 2) == (1, 0) else -1
-
-    return -sum(chi2(f_at((u, v))) for u in range(p) for v in range(p))
+def frobenius_traces(a: int, p: int, top: int) -> tuple[int, ...]:
+    """s_0..s_top for the roots of x^2 - a x + p: s_n = a s_{n-1} - p s_{n-2}."""
+    return tuple(reduce(lambda s, _: s + [a * s[-1] - p * s[-2]], range(top - 1), [2, a]))[: top + 1]
 
 
 # --- Stepanov ----------------------------------------------------------------
@@ -156,14 +208,19 @@ def a_p2_by_counting(f: Poly, p: int) -> int:
 @dataclass(frozen=True)
 class Params:
     p: int
+    n: int
     m: int
     J: int
     A: int
     M: int
 
     @property
+    def q(self) -> int:
+        return self.p ** self.n
+
+    @property
     def c(self) -> int:
-        return (self.p - 1) // 2
+        return (self.q - 1) // 2
 
     def rows(self, k: int) -> int:
         """Number of coefficients of P_k: deg P_k <= (J-1) + (A-1) + k(m-1)."""
@@ -179,22 +236,22 @@ class Params:
 
     @property
     def deg_bound(self) -> int:
-        return self.p * (self.J - 1) + self.A - 1 + self.c * self.m
+        return self.q * (self.J - 1) + self.A - 1 + self.c * self.m
 
     @property
     def bound(self) -> int:
         return self.deg_bound // self.M
 
 
-def choose_params(p: int, m: int) -> Params:
-    """Minimise the a-priori bound subject to unknowns > conditions."""
-    A = (p - m) // 2  # Stepanov's non-vanishing range: deg r_j, s_j < (p - m)/2
-    feasible = (
-        Params(p, m, J, A, M)
-        for M in range(1, min(p, (p - 1) // 2 + 1))
-        for J in range(1, M + 1)
-    )
-    return min((P for P in feasible if P.unknowns > P.conditions), key=lambda P: (P.bound, P.unknowns))
+def choose_params(p: int, m: int, n: int = 1) -> Params | None:
+    """Minimise the a-priori bound subject to unknowns > conditions; None if infeasible."""
+    q = p ** n
+    A = (q - m) // 2  # Stepanov's non-vanishing range: deg r_j, s_j < (q - m)/2
+    feasible = [P for M in range(1, min(q, (q - 1) // 2 + 1))
+                for J in range(1, M + 1)
+                for P in (Params(p, n, m, J, A, M),)
+                if A > 0 and P.unknowns > P.conditions]
+    return min(feasible, key=lambda P: (P.bound, P.unknowns), default=None)
 
 
 @dataclass(frozen=True)
@@ -212,13 +269,20 @@ class Certificate:
     def bound(self) -> int:
         return self.deg_R // self.params.M
 
+    def verify(self, f: Poly) -> bool:
+        """R != 0 and (x - a)^M | R for every a in S_eps, checked by Hasse derivatives in F_q."""
+        P = self.params
+        K, S = field(P.p, P.n), np.array(level_set(f, P.p, self.eps, P.n), dtype=np.int64)
+        return bool(self.R) and len(S) == self.size_S and all(
+            np.all(K.evaluate(hasse(self.R, k, P.p), S) == 0) for k in range(P.M))
+
 
 def condition_matrix(f: Poly, P: Params, eps: int) -> np.ndarray:
     """Columns: coefficients of r_j (t < A) then s_j; rows: coefficients of P_0..P_{M-1}."""
     p, c, J, A, M = P.p, P.c, P.J, P.A, P.M
     g = power(f, c, p)
     fpow = [power(f, i, p) for i in range(M)]
-    h = [divexact(hasse(g, n, p), power(f, c - n, p), p) for n in range(M)]
+    h = [divexact(hasse(g, k, p), power(f, c - k, p), p) for k in range(M)]
     offsets = np.cumsum([0] + [P.rows(k) for k in range(M)])
     mat = np.zeros((offsets[-1], P.unknowns), dtype=np.int64)
     for k in range(M):
@@ -267,17 +331,70 @@ def assemble(f: Poly, P: Params, v: np.ndarray) -> Poly:
     g = power(f, P.c, p)
     r = [norm(v[j * A:(j + 1) * A].tolist(), p) for j in range(J)]
     s = [norm(v[J * A + j * A: J * A + (j + 1) * A].tolist(), p) for j in range(J)]
-    return reduce(lambda acc, j: add(acc, shift(add(r[j], mul(s[j], g, p), p), p * j), p), range(J), ())
+    return reduce(lambda acc, j: add(acc, shift(add(r[j], mul(s[j], g, p), p), P.q * j), p), range(J), ())
 
 
-def stepanov(f: Poly, p: int, eps: int, params: Params | None = None) -> Certificate:
-    P = params or choose_params(p, deg(f))
+@cache
+def stepanov(f: Poly, p: int, eps: int, n: int = 1, params: Params | None = None) -> Certificate:
+    P = params or choose_params(p, deg(f), n)
+    if P is None:
+        raise ValueError(f"no feasible Stepanov parameters for q = {p}^{n}")
     R = next(R for R in (assemble(f, P, v) for v in kernel(condition_matrix(f, P, eps), p)) if R)
-    return Certificate(P, eps, R, len(level_set(f, p, eps)))
+    cert = Certificate(P, eps, R, len(level_set(f, p, eps, n)))
+    if not cert.verify(f):
+        raise AssertionError(f"Stepanov certificate failed verification for q = {p}^{n}, eps = {eps}")
+    return cert
 
 
-def a_p_bound(f: Poly, p: int) -> int:
-    """|a_p| = | |S_-| - |S_+| | <= 2 B - (p - z), from |S_+-| <= B and |S_+| + |S_-| = p - z."""
-    z = sum(evaluate(f, x, p) == 0 for x in range(p))
-    B = max(stepanov(f, p, e).bound for e in (1, -1))
-    return 2 * B - (p - z)
+# --- amplification -----------------------------------------------------------
+
+def a_q_bound(f: Poly, p: int, n: int = 1) -> int:
+    """U_n >= |a_{p^n}|, without point counting:
+    |a_q| = | |S_-| - |S_+| | <= 2B - (q - z) <= 2B - q + m, from |S_+-| <= B and
+    |S_+| + |S_-| = q - z, z <= m; capped by the trivial |a_q| <= q."""
+    q, m = p ** n, deg(f)
+    if choose_params(p, m, n) is None:
+        return q
+    B = max(stepanov(f, p, e, n).bound for e in (1, -1))
+    return min(q, 2 * B - q + m)
+
+
+def real_root_candidates(p: int, U: int) -> tuple[int, ...]:
+    """Integer traces a with |a| <= U whose Frobenius roots would be real (a^2 > 4p)."""
+    return tuple(a for a in range(-U, U + 1) if a * a > 4 * p)
+
+
+@dataclass(frozen=True)
+class Amplification:
+    p: int
+    bounds: dict[int, int]       # n -> U_n
+    candidates: tuple[int, ...]
+    witnesses: dict[int, int]    # excluded a -> n with |s_n(a)| > U_n
+
+    @property
+    def excluded(self) -> tuple[int, ...]:
+        return tuple(sorted(self.witnesses))
+
+    @property
+    def survivors(self) -> tuple[int, ...]:
+        return tuple(a for a in self.candidates if a not in self.witnesses)
+
+    @property
+    def conclusive(self) -> bool:
+        """True iff every real-root trace is excluded, i.e. a_p^2 < 4p: |alpha| = sqrt p."""
+        return not self.survivors
+
+    def radius_bound(self, n: int) -> float:
+        """Display only: |alpha| / sqrt(p) <= this, from |alpha|^n - (p/|alpha|)^n <= U_n."""
+        U, pn = self.bounds[n], self.p ** n
+        return ((U + sqrt(U * U + 4 * pn)) / 2) ** (1 / n) / sqrt(self.p)
+
+
+def amplify(f: Poly, p: int, top: int) -> Amplification:
+    bounds = {n: a_q_bound(f, p, n) for n in range(1, top + 1)}
+    candidates = real_root_candidates(p, bounds[1])
+    witnesses = {a: n for a in candidates
+                 for s in (frobenius_traces(a, p, top),)
+                 for n in (next((n for n in range(1, top + 1) if abs(s[n]) > bounds[n]), None),)
+                 if n is not None}
+    return Amplification(p, bounds, candidates, witnesses)

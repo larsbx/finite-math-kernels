@@ -9,10 +9,11 @@ both on the normalised scale (|S| - p/2) / sqrt(p).
 """
 from math import cos, pi, sin, sqrt
 
-from stepanov import a_p, a_p_bound, frobenius_angle, level_set, stepanov
+from stepanov import a_p, a_q, a_q_bound, amplify, frobenius_angle, stepanov
 
 F = (1, 1, 0, 1)
 STEPANOV_PRIMES = (53, 71, 101, 131, 151, 181, 211, 251, 307)
+AMPLIFY = ((3, 5), (5, 3), (7, 3), (11, 2), (13, 2), (17, 2))
 CIRCLE_PRIMES = (101, 103, 107, 109, 113)
 
 
@@ -78,9 +79,25 @@ def table(rows) -> str:
             f'{c.params.conditions} | {c.deg_R} | {c.size_S} | {c.bound} | {(c.bound - p / 2) / sqrt(p):.2f} |'
             for p, e, c in rows]
     ap = ['', '| p | a_p | 2√p (Hasse) | Stepanov: \\|a_p\\| ≤ |', '|---|---|---|---|']
-    ap += [f'| {p} | {a_p(F, p)} | {2 * sqrt(p):.1f} | {2 * max(c.bound for q, _, c in rows if q == p) - (p - sum(1 for x in range(p) if (x ** 3 + x + 1) % p == 0))} |'
-           for p in STEPANOV_PRIMES]
+    ap += [f'| {p} | {a_p(F, p)} | {2 * sqrt(p):.1f} | {a_q_bound(F, p)} |' for p in STEPANOV_PRIMES]
     return '\n'.join(head + body + ap) + '\n'
+
+
+def amplification_table() -> str:
+    """Exact columns (U_n, s_n, witnesses) decide; rho_n is a float for display only."""
+    out = ['', '## Amplification over F_{p^n}', '',
+           'U_n: certified bound on |a_{p^n}| from Stepanov over F_{p^n}, with no point counting. '
+           'A real-root trace a (a² > 4p, |a| ≤ U_1) is excluded at n when |s_n(a)| > U_n. '
+           'ρ_n bounds |α|/√p assuming real roots; it is a float, shown for display only.', '',
+           '| p | n | q | U_n | true \\|a_q\\| | U_n/√q | ρ_n |', '|---|---|---|---|---|---|---|']
+    verdicts = ['', '| p | a_p | real-root candidates | excluded at (a: n) | conclusive |', '|---|---|---|---|---|']
+    for p, top in AMPLIFY:
+        r = amplify(F, p, top)
+        out += [f'| {p} | {n} | {p ** n} | {U} | {abs(a_q(F, p, n))} | {U / sqrt(p ** n):.2f} | {r.radius_bound(n):.3f} |'
+                for n, U in r.bounds.items()]
+        wit = ', '.join(f'{a}: {n}' for a, n in sorted(r.witnesses.items())) or '—'
+        verdicts.append(f'| {p} | {a_p(F, p)} | {list(r.candidates) or "none"} | {wit} | {"yes" if r.conclusive else "no"} |')
+    return '\n'.join(out + verdicts) + '\n'
 
 
 if __name__ == '__main__':
@@ -88,5 +105,5 @@ if __name__ == '__main__':
     with open('figure.svg', 'w') as fh:
         fh.write(svg(circle_points(), rows))
     with open('results.md', 'w') as fh:
-        fh.write('# Stepanov certificates for y² = x³ + x + 1\n\n' + table(rows))
+        fh.write('# Stepanov certificates for y² = x³ + x + 1\n\n' + table(rows) + amplification_table())
     print(open('results.md').read())
