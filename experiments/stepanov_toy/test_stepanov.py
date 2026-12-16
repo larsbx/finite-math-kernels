@@ -17,6 +17,14 @@ from stepanov import (
 F = (1, 1, 0, 1)              # x^3 + x + 1          genus 1, squarefree for p != 2, 31
 G2 = (1, 0, 0, 0, 2, 1)       # x^5 + 2x^4 + 1      genus 2, squarefree at 3, 5, 7, 11, 13
 G3 = (1, 0, 0, 0, 0, 0, 1, 1) # x^7 + x^6 + 1       genus 3, squarefree at 3, 5, 7
+Q4 = (0, 1, 0, 1, 1)          # u^4 + u^3 + u        = F under x = 1/u, y = v/u^2
+S6 = (1, 1, 0, 0, 0, 0, 2)    # 2x^6 + x + 1         genus 2, even degree, lc = 2
+
+
+def odd_to_even(f):
+    """x^3 + a x^2 + b x + c  ->  u^4 f(1/u) = c u^4 + b u^3 + a u^2 + u: the same curve."""
+    c, b, a, _ = f
+    return (0, 1, a, b, c)
 
 
 def elliptic_product(a: int, b: int, p: int) -> tuple[int, int]:
@@ -149,10 +157,53 @@ class ExactRH(unittest.TestCase):
             for c in box:
                 self.assertTrue(all(abs(s) <= U[n] for n, s in enumerate(power_sums(c, p, g), 1)))
 
-    def test_genus_requires_odd_degree(self):
+    def test_genus_of_odd_and_even_models(self):
         self.assertEqual((genus(F), genus(G2), genus(G3)), (1, 2, 3))
-        with self.assertRaises(ValueError):
-            genus((1, 0, 0, 0, 1))
+        self.assertEqual((genus(Q4), genus(S6), genus((1,) * 9)), (1, 2, 3))
+        for bad in ((1, 0, 1), (1, 1)):
+            with self.assertRaises(ValueError):
+                genus(bad)
+
+
+class EvenDegree(unittest.TestCase):
+    """deg f = 2g + 2: 1 + chi_q(lc) points at infinity, a_q = -sum chi - chi_q(lc)."""
+
+    def test_same_curve_same_traces(self):
+        # x^3 + x + c and c u^4 + u^3 + u are one curve: a_q agrees for all n,
+        # including a non-square c, where chi_q(c) = chi_p(c)^n alternates with n
+        for f, p in ((F, 5), (F, 7), ((2, 1, 0, 1), 5), ((3, 1, 0, 1), 7), ((2, 1, 0, 1), 11)):
+            g = odd_to_even(f)
+            self.assertTrue(squarefree(f, p) and squarefree(g, p), (f, p))
+            for n in range(1, 5 if p < 11 else 3):
+                self.assertEqual(a_q(g, p, n), a_q(f, p, n), (f, p, n))
+
+    def test_twist_by_leading_coefficient(self):
+        # y^2 = c f(x) is the quadratic twist: a_q(c f) = chi_q(c) a_q(f), infinity term included
+        p = 5
+        for n in (1, 2, 3):
+            self.assertEqual(a_q(tuple(2 * x % p for x in S6), p, n), (-1) ** n * a_q(S6, p, n))
+
+    def test_rationality_for_sextic(self):
+        for p, top in ((3, 5), (5, 4), (7, 3)):
+            if squarefree(S6, p):
+                s = power_sums(l_polynomial(S6, p), p, top)
+                self.assertEqual(tuple(a_q(S6, p, n) for n in range(1, top + 1)), s, p)
+                self.assertTrue(is_weil(l_polynomial(S6, p), p))
+
+    def test_stepanov_and_bounds(self):
+        for f, p, n in ((S6, 3, 4), (Q4, 5, 2)):
+            for eps in (1, -1):
+                Stepanov.check(self, p, eps, n, f)
+            truth = abs(a_q(f, p, n))
+            self.assertLessEqual(truth, a_q_bound(f, p, n))
+            self.assertLessEqual(truth, a_q_bound_theorem(f, p, n))
+
+    def test_amplification_conclusive(self):
+        for f, p, top in ((Q4, 5, 20), (S6, 5, 60), (S6, 7, 60)):
+            report = amplify(f, p, top, bound=a_q_bound_theorem)
+            self.assertTrue(report.candidates)
+            self.assertTrue(report.conclusive, (f, p, report.survivors))
+            self.assertNotIn(l_polynomial(f, p), report.witnesses)
 
 
 class Stepanov(unittest.TestCase):

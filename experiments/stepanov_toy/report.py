@@ -16,7 +16,9 @@ STEPANOV_PRIMES = (53, 71, 101, 131, 151, 181, 211, 251, 307)
 AMPLIFY = ((3, 5), (5, 3), (7, 3), (11, 2), (13, 2), (17, 2))
 CURVES = (('x³ + x + 1', F, (5, 7, 11, 13), 100),
           ('x⁵ + 2x⁴ + 1', (1, 0, 0, 0, 2, 1), (3, 5, 7, 11, 13), 100),
-          ('x⁷ + x⁶ + 1', (1, 0, 0, 0, 0, 0, 1, 1), (3, 5, 7), 1000))
+          ('x⁷ + x⁶ + 1', (1, 0, 0, 0, 0, 0, 1, 1), (3, 5, 7), 1000),
+          ('x⁴ + x³ + x (even model of x³ + x + 1)', (0, 1, 0, 1, 1), (5, 7, 11, 13), 100),
+          ('2x⁶ + x + 1 (even, non-square lc mod 5)', (1, 1, 0, 0, 0, 0, 2), (3, 5, 7, 11, 13), 100))
 CERTIFIED_GENUS2 = ((3, 5), (5, 3), (7, 3))  # largest n with q <= 343
 CIRCLE_PRIMES = (101, 103, 107, 109, 113)
 
@@ -107,7 +109,7 @@ def amplification_table() -> str:
 def genus_table() -> str:
     """Theorem tier for genus 1-3, and the certified tier where it is inconclusive."""
     out = ['', '## Higher genus', '',
-           'y² = f(x), deg f = 2g + 1. Box: integer L-polynomials (c_1..c_g) with |s_n| ≤ U_n for n ≤ g. '
+           'y² = f(x), deg f = 2g + 1 or 2g + 2. Box: integer L-polynomials (c_1..c_g) with |s_n| ≤ U_n for n ≤ g. '
            'Candidates: those violating RH (exact Sturm test). Theorem tier: U_n from the parameter count and '
            "Stepanov's lemma. Conclusive = every candidate has a witness n with |s_n| > U_n.", '',
            '| f | g | p | box | RH-violating candidates | last witness n | conclusive |', '|---|---|---|---|---|---|---|']

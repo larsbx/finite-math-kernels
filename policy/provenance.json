@@ -643,7 +643,7 @@
       "relation": "authored"
     },
     "experiments/stepanov_toy/README.md": {
-      "blob": "917e914e9f09346e849ed833dd16b934b25a9981",
+      "blob": "b8ac91e89c4fffbb4b032b634a2d660f51187030",
       "relation": "authored"
     },
     "experiments/stepanov_toy/figure.svg": {
@@ -652,20 +652,20 @@
       "relation": "generated"
     },
     "experiments/stepanov_toy/report.py": {
-      "blob": "5d0320036d04f284980c4f21020f70121e7f6e3f",
+      "blob": "abc451ca9b2a8aa917e2b2c029803438c342bc50",
       "relation": "authored"
     },
     "experiments/stepanov_toy/results.md": {
-      "blob": "f4d4db1c05693b492adad45f01c4cfc342cc9b01",
+      "blob": "da26fb7c11c057127f510eab2d6c34e9c72ff9d0",
       "generator": "experiments/stepanov_toy/report.py",
       "relation": "generated"
     },
     "experiments/stepanov_toy/stepanov.py": {
-      "blob": "b92db8013aaee97dcd6c5afc3098f45cea01d409",
+      "blob": "b1c97ea34f453262cc9468b7287d53e901f49948",
       "relation": "authored"
     },
     "experiments/stepanov_toy/test_stepanov.py": {
-      "blob": "4d914c2a05ec9bba6361744f3ac4986f157e4981",
+      "blob": "8d48b567defdf9e91e4582bcdf1b385ca235d7ea",
       "relation": "authored"
     },
     "kernel/angle_doubling/__init__.mojo": {

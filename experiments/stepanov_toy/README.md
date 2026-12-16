@@ -6,7 +6,7 @@ reported to be modelled on it.
 
 ```
 cd experiments/stepanov_toy
-python3 -m unittest -v     # 35 tests, about 45 s
+python3 -m unittest -v     # 40 tests, about 50 s
 python3 report.py          # figure.svg + results.md, about 4 min
 ```
 
@@ -130,9 +130,26 @@ over 𝔽_p.
 
 ## Higher genus
 
-Take C : y² = f(x) with f squarefree of odd degree m = 2g + 1, so C has
-one point at infinity and a_q = −Σ_x χ_q(f(x)) still holds. Stepanov's
-construction is unchanged; only m enters the constants.
+Take C : y² = f(x) with f squarefree of degree m = 2g + 1 or 2g + 2.
+Stepanov's construction is unchanged; only m enters the constants.
+
+**Points at infinity.** The smooth model has 1 point at infinity for odd m,
+and 1 + χ_q(lc) points (2 or 0) for even m, where lc is the leading
+coefficient. So
+
+$$a_q = -\sum_{x\in\mathbb F_q} \chi_q(f(x)) - [m \text{ even}]\,\chi_q(\mathrm{lc}),\qquad \chi_q(\mathrm{lc}) = \chi_p(\mathrm{lc})^n ,$$
+
+because (q − 1)/(p − 1) = 1 + p + … + p^{n−1} ≡ n (mod 2). The trace bound
+gains +1 for this term. Stepanov's lemma never used the parity of m.
+
+Even-degree tests (`EvenDegree`):
+- The substitution x = 1/u, y = v/u² turns x³ + x + c into
+  c·u⁴ + u³ + u. That is the same curve, so a_q must agree for every n,
+  including non-square c, where χ_q(c) alternates with n.
+- Point counts for a sextic with a non-square leading coefficient satisfy
+  rationality beyond n = g.
+- Deleting the infinity term makes both of these tests fail; this was
+  checked by hand.
 
 **Zeta.** L(T) = 1 + c₁T + … + c_{2g}T^{2g} = ∏(1 − αᵢT), with the
 functional equation c_{g+k} = p^k c_{g−k}, and a_{pⁿ} = sₙ = Σαᵢⁿ. Newton's
@@ -188,6 +205,12 @@ on small cases.
 | x³ + x + 1 | 1 | 5–13 | 2–12 | ≤ 5 | yes |
 | x⁵ + 2x⁴ + 1 | 2 | 3, 5, 7, 11, 13 | 22 … 2850 | 10 … 50 | yes |
 | x⁷ + x⁶ + 1 | 3 | 3, 5, 7 | 743 … 116382 | 63, 108, 310 | yes |
+| u⁴ + u³ + u (even model of x³ + x + 1) | 1 | 5–13 | 2–14 | ≤ 6 | yes |
+| 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 3, 5, 7, 11, 13 | 24 … 3968 | 13 … 57 | yes |
+
+The cost of the certificate depends on the model, not just on the curve.
+The quartic model of x³ + x + 1 has a larger m and a +1 at infinity, which
+gives a bigger box and later witnesses than the cubic model of the same curve.
 
 The last witnesses are the near-misses. At p = 7 in genus 3, four
 candidates have a real root pair with |α|/√p ≈ 1.0095. They need
@@ -209,7 +232,5 @@ Uₙ/√q ≈ 9, so the survivors need n ≈ 10 or more.
 - **Size.** Dense Gaussian elimination keeps the certified tier at q ≲ 400.
   The theorem tier has no such limit; its cost is the box, which grows like
   p^{g(g+1)/2}. Genus 3 at p = 11 takes minutes.
-- **Odd degree only.** An even-degree model has 0 or 2 points at infinity,
-  which changes a_q by χ_q(leading coefficient). That is not implemented.
 - **Display only.** `frobenius_angle` and `radius_bound` are genus 1 and
   use floats.

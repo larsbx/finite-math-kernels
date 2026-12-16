@@ -64,7 +64,7 @@ U_n: certified bound on |a_{p^n}| from Stepanov over F_{p^n}, with no point coun
 
 ## Higher genus
 
-y² = f(x), deg f = 2g + 1. Box: integer L-polynomials (c_1..c_g) with |s_n| ≤ U_n for n ≤ g. Candidates: those violating RH (exact Sturm test). Theorem tier: U_n from the parameter count and Stepanov's lemma. Conclusive = every candidate has a witness n with |s_n| > U_n.
+y² = f(x), deg f = 2g + 1 or 2g + 2. Box: integer L-polynomials (c_1..c_g) with |s_n| ≤ U_n for n ≤ g. Candidates: those violating RH (exact Sturm test). Theorem tier: U_n from the parameter count and Stepanov's lemma. Conclusive = every candidate has a witness n with |s_n| > U_n.
 
 | f | g | p | box | RH-violating candidates | last witness n | conclusive |
 |---|---|---|---|---|---|---|
@@ -80,6 +80,15 @@ y² = f(x), deg f = 2g + 1. Box: integer L-polynomials (c_1..c_g) with |s_n| ≤
 | x⁷ + x⁶ + 1 | 3 | 3 | 1235 | 743 | 63 | yes |
 | x⁷ + x⁶ + 1 | 3 | 5 | 23527 | 20801 | 108 | yes |
 | x⁷ + x⁶ + 1 | 3 | 7 | 124081 | 116382 | 310 | yes |
+| x⁴ + x³ + x (even model of x³ + x + 1) | 1 | 5 | 11 | 2 | 5 | yes |
+| x⁴ + x³ + x (even model of x³ + x + 1) | 1 | 7 | 17 | 6 | 4 | yes |
+| x⁴ + x³ + x (even model of x³ + x + 1) | 1 | 11 | 25 | 12 | 6 | yes |
+| x⁴ + x³ + x (even model of x³ + x + 1) | 1 | 13 | 29 | 14 | 5 | yes |
+| 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 3 | 73 | 24 | 13 | yes |
+| 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 5 | 291 | 172 | 15 | yes |
+| 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 7 | 757 | 558 | 35 | yes |
+| 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 11 | 3063 | 2662 | 37 | yes |
+| 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 13 | 4481 | 3968 | 57 | yes |
 
 Certified tier (computed certificates only, q ≤ 343), genus 2:
 

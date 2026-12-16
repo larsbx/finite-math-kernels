@@ -202,9 +202,16 @@ def level_set(f: Poly, p: int, eps: int, n: int = 1) -> tuple[int, ...]:
     return tuple(np.flatnonzero(chi_values(f, p, n) == eps).tolist())
 
 
+def points_at_infinity_excess(f: Poly, p: int, n: int) -> int:
+    """#(points at infinity) - 1 on the smooth model: 0 for odd deg f, chi_q(lc) for even.
+    For lc in F_p, chi_q(lc) = chi_p(lc)^n since (q-1)/(p-1) = 1 + p + ... + p^{n-1} = n mod 2."""
+    return int(field(p, 1).chi(f[-1])) ** n if deg(f) % 2 == 0 else 0
+
+
 def a_q(f: Poly, p: int, n: int) -> int:
-    """Trace of Frobenius over F_{p^n}, by counting: #E(F_q) = q + 1 - a_q."""
-    return -char_sum(f, p, n)
+    """Trace of Frobenius over F_{p^n}, by counting: #C(F_q) = q + 1 - a_q, with
+    #C(F_q) = q + sum_x chi_q(f(x)) + 1 + excess at infinity."""
+    return -char_sum(f, p, n) - points_at_infinity_excess(f, p, n)
 
 
 def a_p(f: Poly, p: int) -> int:
@@ -393,9 +400,10 @@ def stepanov(f: Poly, p: int, eps: int, n: int = 1, params: Params | None = None
 # by its free half c = (c_1, ..., c_g).
 
 def genus(f: Poly) -> int:
+    """deg f = 2g + 1 (one point at infinity) or 2g + 2 (1 + chi_q(lc) of them)."""
     m = deg(f)
-    if m < 3 or m % 2 == 0:
-        raise ValueError("odd degree >= 3 only (one point at infinity)")
+    if m < 3:
+        raise ValueError("deg f >= 3 needed for genus >= 1")
     return (m - 1) // 2
 
 
@@ -533,9 +541,10 @@ def is_weil(c: tuple[int, ...], p: int) -> bool:
 # --- amplification -----------------------------------------------------------
 
 def _trace_bound(q: int, m: int, B: int) -> int:
-    """|a_q| = | |S_-| - |S_+| | <= 2B - (q - z) <= 2B - q + m, from |S_+-| <= B and
-    |S_+| + |S_-| = q - z with z <= m; capped by the trivial |a_q| <= q."""
-    return min(q, 2 * B - q + m)
+    """|sum chi| = | |S_+| - |S_-| | <= 2B - (q - z) <= 2B - q + m, from |S_+-| <= B and
+    |S_+| + |S_-| = q - z with z <= m; capped by the trivial q. Even m adds the
+    point-at-infinity term: |a_q| <= |sum chi| + 1."""
+    return min(q, 2 * B - q + m) + (1 - m % 2)
 
 
 def a_q_bound(f: Poly, p: int, n: int = 1) -> int:
