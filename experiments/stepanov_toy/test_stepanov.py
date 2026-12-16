@@ -12,6 +12,7 @@ from stepanov import (
     Params, choose_params, stepanov,
     genus, complete, power_sums, l_polynomial, weil_box, is_weil,
     a_q_bound, a_q_bound_theorem, amplify,
+    kernel, condition_matrix, HAVE_FLINT, certified_capacity,
 )
 
 F = (1, 1, 0, 1)              # x^3 + x + 1          genus 1, squarefree for p != 2, 31
@@ -257,6 +258,45 @@ class Stepanov(unittest.TestCase):
             P = choose_params(p, 3, n)
             self.assertGreater(P.unknowns, P.conditions)
             self.assertLess(P.M, P.q)
+
+
+class Backends(unittest.TestCase):
+    """The kernel mod p from numpy elimination and from FLINT: different bases, same space."""
+
+    def kernels(self, mat, p, backend):
+        vs = list(kernel(mat, p, backend))
+        for v in vs:
+            self.assertTrue(np.any(v % p))
+            self.assertTrue(np.all((mat @ v) % p == 0))
+        return vs
+
+    def test_numpy_kernel_is_valid(self):
+        rng = np.random.default_rng(1)
+        for p, rows, cols in ((5, 30, 40), (7, 12, 13), (3, 50, 50)):
+            mat = rng.integers(0, p, (rows, cols))
+            self.kernels(mat, p, "numpy")
+
+    @unittest.skipUnless(HAVE_FLINT, "python-flint not installed")
+    def test_backends_agree_on_dimension(self):
+        rng = np.random.default_rng(2)
+        cases = [(5, rng.integers(0, 5, (30, 40))), (3, rng.integers(0, 3, (50, 50))),
+                 (13, condition_matrix(F, choose_params(13, 3, 2), 1))]
+        for p, mat in cases:
+            self.assertEqual(len(self.kernels(mat, p, "numpy")), len(self.kernels(mat, p, "flint")))
+
+    @unittest.skipUnless(HAVE_FLINT, "python-flint not installed")
+    def test_flint_certificates_verify(self):
+        for f, p, n in ((F, 5, 2), (G2, 3, 4), (S6, 3, 4)):
+            for eps in (1, -1):
+                cert = stepanov(f, p, eps, n, backend="flint")
+                self.assertTrue(cert.verify(f))
+                self.assertLessEqual(cert.size_S, cert.bound)
+
+    def test_capacity_beyond_limit_falls_back_to_the_trivial_bound(self):
+        # sound but useless: the certified tier never guesses past its capacity
+        q = 3 ** 9
+        self.assertGreater(choose_params(3, 5, 9).unknowns, certified_capacity())
+        self.assertEqual(a_q_bound(G2, 3, 9), q)
 
 
 class Amplification(unittest.TestCase):

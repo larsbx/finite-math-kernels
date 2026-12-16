@@ -6,11 +6,13 @@ reported to be modelled on it.
 
 ```
 cd experiments/stepanov_toy
-python3 -m unittest -v     # 40 tests, about 50 s
+python3 -m unittest -v     # 44 tests: ~25 s with FLINT, ~50 s without (2 skipped)
 python3 report.py          # figure.svg + results.md, about 4 min
 ```
 
-Dependencies: Python ≥ 3.10 and numpy. The SVG is written by hand.
+Dependencies: Python ≥ 3.10 and numpy. Optional: `python-flint`
+(`pip install python-flint`) for the certified tier's kernel mod p. The
+SVG is written by hand.
 
 Status: an exploratory experiment, outside the kernel and not wired into
 `pixi run test`. It promotes no claim. All arithmetic deciding the
@@ -177,7 +179,7 @@ first n with |sₙ| > Uₙ. If none survive, the true L satisfies RH.
 
 | tier | `bound=` | Uₙ from | assumes |
 |---|---|---|---|
-| certified | `a_q_bound` | computed R, `Certificate.verify` passed | nothing beyond the derivation; but q ≲ 400 |
+| certified | `a_q_bound` | computed R, `Certificate.verify` passed | nothing beyond the derivation; but q ≲ 1000 with FLINT, ≲ 400 without |
 | theorem | `a_q_bound_theorem` | parameter count: ⌊deg_bound / M⌋ | Stepanov's lemma (below); any n, integer arithmetic |
 
 **Stepanov's lemma.** Let f be squarefree and non-constant, with
@@ -217,9 +219,37 @@ candidates have a real root pair with |α|/√p ≈ 1.0095. They need
 (1.0095)ⁿ to exceed the Stepanov constant (about 9), which first happens
 at n = 310, i.e. q = 7³¹⁰. Only the theorem tier reaches that.
 
-The certified tier alone is **inconclusive** in genus 2 at q ≲ 343:
-6, 42 and 128 candidates survive at p = 3, 5 and 7. With deg f = 5,
-Uₙ/√q ≈ 9, so the survivors need n ≈ 10 or more.
+The certified tier alone is **inconclusive** in genus 2. With FLINT
+(q ≤ 729) 4, 14 and 128 candidates survive at p = 3, 5 and 7; with numpy
+(q ≤ 343) it was 6, 42 and 128. The p = 3 survivors show the gap:
+
+- (±3, 4) has |s₇| = 339, so it needs a certified U₇ below that, at q = 2187;
+- (±1, −3) first exceeds the certified constant at |s₈| = 607, at q = 6561.
+
+The q = 2187 system has about 41,000 unknowns, and a dense 41k × 41k matrix
+mod p needs about 14 GB.
+
+### Kernel backends
+
+`kernel(mat, p, backend)` returns a basis of the kernel mod p. There are two
+backends:
+
+- **`flint`** (default when python-flint is installed): `nmod_mat.nullspace`.
+- **`numpy`**: our own reduced row echelon form.
+
+Both are exact, and a test checks that they give kernels of the same
+dimension. They may return different bases, and certified bounds use the
+actual deg R, so `results.md` records which backend produced it; every
+certificate is verified either way.
+
+Above `certified_capacity()` unknowns (12,000 for FLINT, 4,000 for numpy),
+`a_q_bound` returns the trivial bound. That is sound but useless, so the
+tier never guesses past what it computed.
+
+At q = 729 in genus 2 (8,688 unknowns), one certificate takes about 40 s
+(about 29 s of it in FLINT's nullspace) and peaks at 3 GB. 𝔽_q addition
+works on digit vectors, so the field uses O(q) memory rather than a q²
+table.
 
 ## Inputs and limits
 
@@ -229,7 +259,8 @@ Uₙ/√q ≈ 9, so the survivors need n ≈ 10 or more.
   `amplify` assumes it.
 - **The theorem tier assumes Stepanov's lemma.** Its proof is above, but
   the code does not check it.
-- **Size.** Dense Gaussian elimination keeps the certified tier at q ≲ 400.
+- **Size.** Dense elimination keeps the certified tier at q ≲ 1000 with FLINT
+  and q ≲ 400 without; memory, not time, is the limit.
   The theorem tier has no such limit; its cost is the box, which grows like
   p^{g(g+1)/2}. Genus 3 at p = 11 takes minutes.
 - **Display only.** `frobenius_angle` and `radius_bound` are genus 1 and

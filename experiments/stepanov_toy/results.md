@@ -1,5 +1,7 @@
 # Stepanov certificates for y² = x³ + x + 1
 
+Kernel backend: flint. Certified bounds use the actual deg R, so they depend on which kernel vector the backend returns; every certificate is verified.
+
 | p | ε | J | A | M | unknowns | conditions | deg R | true \|S\| | bound | (bound−p/2)/√p |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 53 | +1 | 4 | 25 | 6 | 200 | 198 | 203 | 28 | 33 | 0.89 |
@@ -90,10 +92,10 @@ y² = f(x), deg f = 2g + 1 or 2g + 2. Box: integer L-polynomials (c_1..c_g) with
 | 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 11 | 3063 | 2662 | 37 | yes |
 | 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 13 | 4481 | 3968 | 57 | yes |
 
-Certified tier (computed certificates only, q ≤ 343), genus 2:
+Certified tier (computed certificates only, backend flint, capacity 12000 unknowns), genus 2:
 
 | p | n ≤ | U_1..U_n | candidates | survivors |
 |---|---|---|---|---|
-| 3 | 5 | [3, 9, 27, 54, 96] | 22 | 6 |
-| 5 | 3 | [5, 25, 50] | 162 | 42 |
+| 3 | 6 | [3, 9, 27, 54, 96, 150] | 22 | 4 |
+| 5 | 4 | [5, 25, 50, 106] | 162 | 14 |
 | 7 | 3 | [7, 34, 114] | 318 | 128 |

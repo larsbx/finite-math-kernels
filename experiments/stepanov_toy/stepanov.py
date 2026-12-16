@@ -45,6 +45,13 @@ from math import acos, comb, isqrt, sqrt
 
 import numpy as np
 
+try:  # optional: FLINT's nmod_mat nullspace, exact mod p, for the certified tier
+    import flint
+    HAVE_FLINT = True
+except ImportError:  # pragma: no cover - depends on the environment
+    flint = None
+    HAVE_FLINT = False
+
 Poly = tuple[int, ...]  # coefficients in F_p, low -> high, no trailing zeros
 
 
@@ -135,10 +142,9 @@ class GF:
 
     def __init__(self, p: int, n: int):
         self.p, self.n, self.q = p, n, p ** n
-        weights = p ** np.arange(n)
-        digits = (np.arange(self.q)[:, None] // weights) % p
-        self.add_table = ((digits[:, None, :] + digits[None, :, :]) % p) @ weights
-        self.exp, self.log = self._tables(weights)
+        self.weights = p ** np.arange(n)
+        self.digits = (np.arange(self.q)[:, None] // self.weights) % p  # O(q n), no q^2 table
+        self.exp, self.log = self._tables(self.weights)
 
     def _tables(self, weights):
         p, n, q = self.p, self.n, self.q
@@ -151,7 +157,9 @@ class GF:
         for tail in product(range(p), repeat=n):  # modulus x^n + sum tail_i x^i
             if tail[0] == 0:
                 continue
-            powers = list(reduce(lambda acc, _: acc + [times_t(acc[-1], tail)], range(q - 2), [one]))
+            powers = [one]
+            for _ in range(q - 2):
+                powers.append(times_t(powers[-1], tail))
             idx = np.array([int(np.dot(d, weights)) for d in powers])
             if len(set(idx.tolist())) == q - 1 and times_t(powers[-1], tail) == one:
                 log = np.full(q, -1, dtype=np.int64)
@@ -160,7 +168,7 @@ class GF:
         raise ValueError("no primitive modulus found")
 
     def add(self, a, b):
-        return self.add_table[a, b]
+        return ((self.digits[a] + self.digits[b]) % self.p) @ self.weights
 
     def mul(self, a, b):
         a, b = np.asarray(a), np.asarray(b)
@@ -344,8 +352,32 @@ def condition_matrix(f: Poly, P: Params, eps: int) -> np.ndarray:
     return mat
 
 
-def kernel(mat: np.ndarray, p: int):
-    """Yield kernel vectors mod p (one per free column), via reduced row echelon form."""
+CAPACITY = {"flint": 12_000, "numpy": 4_000}  # unknowns: dense memory and time, not soundness
+
+
+def default_backend() -> str:
+    return "flint" if HAVE_FLINT else "numpy"
+
+
+def certified_capacity(backend: str | None = None) -> int:
+    return CAPACITY[backend or default_backend()]
+
+
+def kernel(mat: np.ndarray, p: int, backend: str | None = None):
+    """Yield a basis of the kernel mod p. Both backends are exact; they may return
+    different bases of the same space."""
+    return {"flint": _kernel_flint, "numpy": _kernel_numpy}[backend or default_backend()](mat, p)
+
+
+def _kernel_flint(mat: np.ndarray, p: int):
+    rows, cols = mat.shape
+    X, nullity = flint.nmod_mat(rows, cols, (mat % p).ravel().tolist(), p).nullspace()
+    for j in range(nullity):
+        yield np.array([int(X[i, j]) for i in range(cols)], dtype=np.int64)
+
+
+def _kernel_numpy(mat: np.ndarray, p: int):
+    """Reduced row echelon form; one kernel vector per free column."""
     a = mat % p
     rows, cols = a.shape
     pivots, r = [], 0
@@ -381,11 +413,12 @@ def assemble(f: Poly, P: Params, v: np.ndarray) -> Poly:
 
 
 @cache
-def stepanov(f: Poly, p: int, eps: int, n: int = 1, params: Params | None = None) -> Certificate:
+def stepanov(f: Poly, p: int, eps: int, n: int = 1, params: Params | None = None,
+             backend: str | None = None) -> Certificate:
     P = params or choose_params(p, deg(f), n)
     if P is None:
         raise ValueError(f"no feasible Stepanov parameters for q = {p}^{n}")
-    R = next(R for R in (assemble(f, P, v) for v in kernel(condition_matrix(f, P, eps), p)) if R)
+    R = next(R for R in (assemble(f, P, v) for v in kernel(condition_matrix(f, P, eps), p, backend)) if R)
     cert = Certificate(P, eps, R, len(level_set(f, p, eps, n)))
     if not cert.verify(f):
         raise AssertionError(f"Stepanov certificate failed verification for q = {p}^{n}, eps = {eps}")
@@ -548,10 +581,12 @@ def _trace_bound(q: int, m: int, B: int) -> int:
 
 
 def a_q_bound(f: Poly, p: int, n: int = 1) -> int:
-    """Certified tier: U_n from computed, self-verified certificates (B = deg R // M)."""
+    """Certified tier: U_n from computed, self-verified certificates (B = deg R // M).
+    Past the backend's capacity it returns the trivial bound: sound, never a guess."""
     q, m = p ** n, deg(f)
-    if choose_params(p, m, n) is None:
-        return q
+    P = choose_params(p, m, n)
+    if P is None or P.unknowns > certified_capacity():
+        return _trace_bound(q, m, q)
     return _trace_bound(q, m, max(stepanov(f, p, e, n).bound for e in (1, -1)))
 
 
