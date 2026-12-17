@@ -77,9 +77,26 @@ def scale(a: Poly, s: int, p: int) -> Poly:
     return norm((s * x for x in a), p)
 
 
+FLINT_POLY_WORK = 10 ** 7  # above this many coefficient products, F_p[x] runs in FLINT (exact either way)
+
+
+def _flint_poly(a: Poly, p: int):
+    return flint.nmod_poly(list(a), p)
+
+
+def _from_flint_poly(x, p: int) -> Poly:
+    return norm([int(c) for c in x.coeffs()], p)
+
+
+def _use_flint(work: int) -> bool:
+    return HAVE_FLINT and work > FLINT_POLY_WORK
+
+
 def mul(a: Poly, b: Poly, p: int) -> Poly:
     if not a or not b:
         return ()
+    if _use_flint(len(a) * len(b)):
+        return _from_flint_poly(_flint_poly(a, p) * _flint_poly(b, p), p)
     return norm(np.convolve(np.array(a, dtype=np.int64), np.array(b, dtype=np.int64)).tolist(), p)
 
 
@@ -104,6 +121,9 @@ def poly_divmod(a: Poly, b: Poly, p: int) -> tuple[Poly, Poly]:
     """Long division in F_p[x]; one numpy row operation per quotient coefficient."""
     if not b:
         raise ZeroDivisionError("division by the zero polynomial")
+    if _use_flint(max(len(a) - len(b) + 1, 0) * len(b)):
+        q, r = divmod(_flint_poly(a, p), _flint_poly(b, p))
+        return _from_flint_poly(q, p), _from_flint_poly(r, p)
     rem, bb, inv = np.array(a, dtype=np.int64) % p, np.array(b, dtype=np.int64), pow(b[-1], -1, p)
     q = np.zeros(max(len(a) - len(b) + 1, 0), dtype=np.int64)
     for i in reversed(range(len(q))):
@@ -126,6 +146,8 @@ def remainder(a: Poly, b: Poly, p: int) -> Poly:
 
 def gcd(a: Poly, b: Poly, p: int) -> Poly:
     """Monic gcd in F_p[x]."""
+    if _use_flint(len(a) * len(b)):
+        return _from_flint_poly(_flint_poly(a, p).gcd(_flint_poly(b, p)), p) if a or b else ()
     while b:
         a, b = b, remainder(a, b, p)
     return scale(a, pow(a[-1], -1, p), p) if a else ()
@@ -150,6 +172,27 @@ def evaluate(a: Poly, x: int, p: int) -> int:
 
 # --- F_q, q = p^n -----------------------------------------------------------
 
+def prime_factors(n: int) -> tuple[int, ...]:
+    out, d = [], 2
+    while d * d <= n:
+        if n % d == 0:
+            out.append(d)
+            while n % d == 0:
+                n //= d
+        d += 1
+    return tuple(out + ([n] if n > 1 else []))
+
+
+def is_primitive(mod: Poly, p: int) -> bool:
+    """mod monic of degree n is primitive: irreducible (gcd(x^{p^i} - x, mod) = 1 for
+    i <= n/2) and x has order p^n - 1 (x^{(q-1)/r} != 1 for every prime r | q - 1)."""
+    n, x = deg(mod), (0, 1)
+    q = p ** n
+    irreducible = all(deg(gcd(add(powmod(x, p ** i, mod, p), (0, p - 1), p), mod, p)) == 0
+                      for i in range(1, n // 2 + 1))
+    return irreducible and all(powmod(x, (q - 1) // r, mod, p) != (1,) for r in prime_factors(q - 1))
+
+
 class GF:
     """F_{p^n} = F_p[t]/(primitive modulus). Element <-> index sum d_i p^i of its
     coordinates in the basis 1, t, ..., t^{n-1}, so the integer c < p is the
@@ -170,16 +213,15 @@ class GF:
 
         one = (1,) + (0,) * (n - 1)
         for tail in product(range(p), repeat=n):  # modulus x^n + sum tail_i x^i
-            if tail[0] == 0:
+            if tail[0] == 0 or not is_primitive(tuple(t % p for t in tail) + (1,), p):
                 continue
             powers = [one]
             for _ in range(q - 2):
                 powers.append(times_t(powers[-1], tail))
-            idx = np.array([int(np.dot(d, weights)) for d in powers])
-            if len(set(idx.tolist())) == q - 1 and times_t(powers[-1], tail) == one:
-                log = np.full(q, -1, dtype=np.int64)
-                log[idx] = np.arange(q - 1)
-                return idx, log
+            idx = np.array(powers, dtype=np.int64) @ weights
+            log = np.full(q, -1, dtype=np.int64)
+            log[idx] = np.arange(q - 1)
+            return idx, log
         raise ValueError("no primitive modulus found")
 
     def add(self, a, b):

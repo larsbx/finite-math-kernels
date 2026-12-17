@@ -3,11 +3,13 @@
 Run:  python3 -m unittest -v
 """
 import unittest
+import unittest.mock
 
 import numpy as np
 
+import stepanov as stepanov_module
 from stepanov import (
-    add, deg, evaluate, hasse, mul, norm, power, shift, level_polynomial, Certificate,
+    add, deg, evaluate, gcd, is_primitive, hasse, mul, norm, poly_divmod, power, powmod, shift, level_polynomial, Certificate,
     GF, a_q, char_sum, level_set, a_p, frobenius_angle, squarefree,
     Params, choose_params, stepanov,
     genus, complete, power_sums, l_polynomial, weil_box, is_weil,
@@ -56,8 +58,33 @@ class Polynomials(unittest.TestCase):
         self.assertEqual(power(F, 5, p), mul(mul(mul(mul(F, F, p), F, p), F, p), F, p))
 
 
+class FlintPolynomials(unittest.TestCase):
+    """F_p[x] through FLINT agrees with the numpy path coefficient for coefficient."""
+
+    @unittest.skipUnless(HAVE_FLINT, "python-flint not installed")
+    def test_flint_and_numpy_agree(self):
+        rng = np.random.default_rng(5)
+        for p in (3, 5, 7, 53):
+            a, b = (norm(rng.integers(0, p, n).tolist() + [1], p) for n in (300, 120))
+            results = []
+            for work in (10 ** 18, -1):  # numpy only, then FLINT always
+                with unittest.mock.patch.object(stepanov_module, "FLINT_POLY_WORK", work):
+                    results.append((mul(a, b, p), poly_divmod(a, b, p), gcd(mul(a, b, p), mul(b, b, p), p),
+                                    powmod((0, 1), p ** 3, a, p)))
+            self.assertEqual(results[0], results[1])
+
+
 class FiniteField(unittest.TestCase):
     fields = ((3, 1), (3, 2), (3, 3), (5, 2), (7, 2), (2, 4))
+
+    def test_modulus_is_primitive_and_found_exactly(self):
+        # Conway-free check: the modulus that GF picked generates F_q^* (exp hits every unit once)
+        for p, n in ((3, 4), (5, 2), (5, 7), (7, 3)):
+            K = GF(p, n)
+            self.assertEqual(sorted(K.exp.tolist()), list(range(1, p ** n)))
+        self.assertTrue(is_primitive((2, 1, 1), 3))          # x^2 + x + 2 over F_3
+        self.assertFalse(is_primitive((1, 0, 1), 3))         # x^2 + 1: irreducible, order 4 < 8
+        self.assertFalse(is_primitive((2, 0, 1), 3))         # x^2 + 2 = (x - 1)(x + 1)
 
     def test_multiplicative_group_and_inverses(self):
         for p, n in self.fields:

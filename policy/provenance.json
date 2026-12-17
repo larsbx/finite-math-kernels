@@ -661,11 +661,11 @@
       "relation": "generated"
     },
     "experiments/stepanov_toy/stepanov.py": {
-      "blob": "7f465a8192033b7a289ea6129bb06cdd5558258a",
+      "blob": "8e147651f27d05ce7dcad423701665438c1d9644",
       "relation": "authored"
     },
     "experiments/stepanov_toy/test_stepanov.py": {
-      "blob": "237932802889d04616112d1e157c0031b7860f85",
+      "blob": "74c9229b7012452237c9227a44fc364fcb68c335",
       "relation": "authored"
     },
     "kernel/angle_doubling/__init__.mojo": {
