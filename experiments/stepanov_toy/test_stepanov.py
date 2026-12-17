@@ -12,7 +12,7 @@ from stepanov import (
     Params, choose_params, stepanov,
     genus, complete, power_sums, l_polynomial, weil_box, is_weil,
     a_q_bound, a_q_bound_theorem, amplify,
-    kernel, condition_matrix, ConditionRows, row_spans, HAVE_FLINT, certified_capacity,
+    kernel, condition_matrix, ConditionRows, row_spans, HAVE_FLINT, certified_capacity, certified_params, fits,
 )
 
 F = (1, 1, 0, 1)              # x^3 + x + 1          genus 1, squarefree for p != 2, 31
@@ -347,11 +347,22 @@ class Backends(unittest.TestCase):
                 self.assertTrue(cert.verify(f))
                 self.assertLessEqual(cert.size_S, cert.bound)
 
-    def test_capacity_beyond_limit_falls_back_to_the_trivial_bound(self):
-        # sound but useless: the certified tier never guesses past its capacity
-        q = 3 ** 9
-        self.assertGreater(choose_params(3, 5, 9).unknowns, certified_capacity())
-        self.assertEqual(a_q_bound(G2, 3, 9), q)
+    def test_certified_params_fit_the_budget(self):
+        # within budget: the a-priori optimum; past it: a smaller (A, M) that fits, still nontrivial
+        self.assertEqual(certified_params(3, 5, 8), choose_params(3, 5, 8))
+        for p, n in ((5, 6), (3, 9)):
+            best, P = choose_params(p, 5, n), certified_params(p, 5, n)
+            self.assertFalse(fits(best))
+            self.assertTrue(fits(P))
+            self.assertLess(2 * (P.A - 1) + 5, p ** n)          # Stepanov's range
+            self.assertGreater(P.unknowns, P.conditions)        # a nonzero kernel exists
+            self.assertLess(best.bound, P.bound)
+            self.assertLess(P.bound, p ** n)
+
+    def test_without_parameters_the_certified_tier_is_trivial(self):
+        # sound but useless: the certified tier never guesses past what it computed
+        self.assertIsNone(certified_params(3, 5, 1))
+        self.assertEqual(a_q_bound(G2, 3, 1), 3)
 
 
 class Amplification(unittest.TestCase):

@@ -292,6 +292,22 @@ class Params:
     def bound(self) -> int:
         return self.deg_bound // self.M
 
+    @property
+    def band(self) -> int:
+        """Approximate row span in the banded layout: 2J columns per t, t over about Mm."""
+        return 2 * self.J * self.M * self.m
+
+    @property
+    def frontal_bytes(self) -> int:
+        """Estimated stored pivot rows of the frontal kernel (int8): conditions x band.
+        Measured: 276 M at q = 2187 (estimate 274 M), 4.61 G at q = 6561 (4.50 G)."""
+        return self.conditions * self.band
+
+    @property
+    def frontal_work(self) -> int:
+        """Estimated elimination work, conditions x band^2 (9.4e13 took 40 min at q = 6561)."""
+        return self.conditions * self.band ** 2
+
 
 def least_J(q: int, m: int, A: int, M: int) -> int | None:
     """Smallest J with 2JA > M(J + A - 1) + (m-1)M(M-1)/2 (unknowns > conditions).
@@ -303,9 +319,9 @@ def least_J(q: int, m: int, A: int, M: int) -> int | None:
     return max(1, num // den + 1)
 
 
-def params_for(p: int, m: int, n: int, M: int) -> Params | None:
+def params_for(p: int, m: int, n: int, M: int, A: int | None = None) -> Params | None:
     q = p ** n
-    A = (q - m) // 2  # Stepanov's non-vanishing range: 2(A-1) + m < q
+    A = (q - m) // 2 if A is None else A  # Stepanov's non-vanishing range: 2(A-1) + m < q
     J = least_J(q, m, A, M) if A > 0 and 1 <= M <= min(q - 1, (q - 1) // 2) else None
     return Params(p, n, m, J, A, M) if J else None
 
@@ -465,7 +481,37 @@ class DenseRows:
 
 # --- kernels mod p -------------------------------------------------------------
 
-CAPACITY = {"flint": 12_000, "numpy": 4_000, "frontal": 250_000}  # unknowns: memory/time, not soundness
+CAPACITY = {"flint": 12_000, "numpy": 4_000, "frontal": 400_000}  # unknowns: memory/time, not soundness
+FRONTAL_BUDGET = {"bytes": 6 * 10 ** 9, "work": 3 * 10 ** 14}  # about 10 GB peak, 2 h per certificate
+
+
+def fits(P: Params) -> bool:
+    return (P.unknowns <= certified_capacity() and P.frontal_bytes <= FRONTAL_BUDGET["bytes"]
+            and P.frontal_work <= FRONTAL_BUDGET["work"])
+
+
+@cache
+def certified_params(p: int, m: int, n: int = 1) -> Params | None:
+    """Parameters for the certified tier: `choose_params` when it fits the budget,
+    else the best bound over (M, A) among those that fit, A below its maximum
+    (Stepanov's range only needs 2(A-1) + m < q). None if nothing fits or the bound
+    would be trivial. Any choice is sound: only the size of the bound depends on it."""
+    P = choose_params(p, m, n)
+    if P is None or fits(P):
+        return P
+    q = p ** n
+    top, amax = min((q - 1) // 2, 8 * isqrt(q) + 10, 1000), (q - m) // 2  # the budget keeps M small
+
+    def best(grid):
+        return min((P for P in (params_for(p, m, n, M, A) for M, A in grid) if P and fits(P)),
+                   key=lambda P: (P.bound, P.unknowns), default=None)
+
+    step = max(1, amax // 400)
+    P = best((M, A) for M in range(1, top + 1) for A in range(step, amax + 1, step))
+    if P is not None:
+        P = best((M, A) for M in range(max(1, P.M - 3), P.M + 4)
+                 for A in range(max(1, P.A - step), min(amax, P.A + step) + 1))
+    return P if P is not None and _trace_bound(q, m, P.bound) < q else None
 
 
 def default_backend(unknowns: int = 0) -> str:
@@ -851,12 +897,12 @@ def _trace_bound(q: int, m: int, B: int) -> int:
 
 def a_q_bound(f: Poly, p: int, n: int = 1) -> int:
     """Certified tier: U_n from computed, self-verified certificates (B = deg R // M).
-    Past the backend's capacity it returns the trivial bound: sound, never a guess."""
+    Past the budget (`certified_params` is None) it returns the trivial bound: sound, never a guess."""
     q, m = p ** n, deg(f)
-    P = choose_params(p, m, n)
-    if P is None or P.unknowns > certified_capacity():
+    P = certified_params(p, m, n)
+    if P is None:
         return _trace_bound(q, m, q)
-    return _trace_bound(q, m, max(stepanov(f, p, e, n).bound for e in (1, -1)))
+    return _trace_bound(q, m, max(stepanov(f, p, e, n, params=P).bound for e in (1, -1)))
 
 
 def a_q_bound_theorem(f: Poly, p: int, n: int = 1) -> int:

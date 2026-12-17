@@ -6,7 +6,7 @@ reported to be modelled on it.
 
 ```
 cd experiments/stepanov_toy
-python3 -m unittest -v     # 50 tests: ~45 s with FLINT, ~2 min without (2 skipped)
+python3 -m unittest -v     # 51 tests: ~75 s with FLINT, a few minutes without (2 skipped)
 python3 report.py          # figure.svg + results.md, about 2 h (q = 6561), ~9 GB
 ```
 
@@ -186,7 +186,7 @@ first n with |sₙ| > Uₙ. If none survive, the true L satisfies RH.
 
 | tier | `bound=` | Uₙ from | assumes |
 |---|---|---|---|
-| certified | `a_q_bound` | computed R, `Certificate.verify` passed | nothing beyond the derivation; but ≤ 250,000 unknowns (q = 6561 in genus 2) |
+| certified | `a_q_bound` | computed R, `Certificate.verify` passed | nothing beyond the derivation; but within a memory and time budget (`certified_params`) |
 | theorem | `a_q_bound_theorem` | parameter count: ⌊deg_bound / M⌋ | Stepanov's lemma (below); any n, integer arithmetic |
 
 **Stepanov's lemma.** Let f be squarefree and non-constant, with
@@ -247,6 +247,16 @@ The last two p = 3 survivors fall as follows:
   least-degree choice of R is what decides this case. That choice is
   exact: R is a verified element of the kernel, not an estimate.
 
+At p = 5 the four survivors are (±3, 3) with |s₆| = 531 and (±2, −2) with
+|s₆| = 776. q = 15625 does not reach them. The a-priori optimum there
+(1,015,300 unknowns, about 82 GB of pivots) would give only U₆ = 1128.
+The budgeted parameters (M = 53, A = 6891, J = 27: 372,114 unknowns) give
+B = 8532 from the count. Both signs were certified and verified at
+deg R = 448,112, so B = 8454 and U₆ = 1288. The least-degree saving was
+0.9% here, against 4% at q = 6561, so it does not carry over in general.
+The next witnesses for these candidates come at n = 7 and 8 (|s₇| = 1389
+and 1066), at q = 78125, which is far past the budget.
+
 ### Kernel backends
 
 `kernel(mat, p, backend)` returns a basis of the kernel mod p. There are three
@@ -254,7 +264,7 @@ backends, chosen by size (`default_backend(unknowns)`):
 
 - **`flint`** (≤ 12,000 unknowns, when python-flint is installed): `nmod_mat.nullspace`.
 - **`numpy`** (≤ 4,000): our own reduced row echelon form.
-- **`frontal`** (≤ 250,000): block elimination along the band, fetching rows on demand, below.
+- **`frontal`** (≤ 400,000): block elimination along the band, fetching rows on demand, below.
 
 All are exact, and tests check that they give kernels of the same
 dimension. They return different bases, so `stepanov` takes the canonical
@@ -291,9 +301,16 @@ columns at once, back-substituted through the stored blocks in reverse.
 Only row operations are used, so the result is exact for any matrix; the
 band only makes it fast.
 
-Above `certified_capacity()` unknowns (250,000), `a_q_bound` returns the
-trivial bound. That is sound but useless, so the tier never guesses past
-what it computed.
+**Budgeted parameters** (`certified_params`). The frontal kernel stores
+about conditions × band int8 pivot entries, with band ≈ 2JMm, and does
+about conditions × band² work. Those estimates were 274 M and 4.50 G
+against 276 M and 4.61 G measured at q = 2187 and 6561. The certified tier
+uses `choose_params` when that fits 6 GB, 3·10¹⁴ work and 400,000
+unknowns. Otherwise it takes the best bound over (M, A) that fits, with A
+below its maximum: Stepanov's range only needs 2(A − 1) + m < q. That
+costs bound, not soundness. If nothing fits, or the bound would be trivial,
+`a_q_bound` returns the trivial bound, so the tier never guesses past what
+it computed.
 
 Measured costs in genus 2 at p = 3, per certificate:
 
@@ -302,6 +319,7 @@ Measured costs in genus 2 at p = 3, per certificate:
 | 729 | 8,688 | about 12 s | 0.4 GB | 615 |
 | 2187 | 41,458 | about 80 s | 1.4 GB | 1,997 |
 | 6561 | 216,348 | about 40 min | about 8.5 GB peak | 5,780 |
+| 15625 (p = 5, budgeted) | 372,114 | about 55 min + 6 min verify | about 8.7 GB peak | 4,064 |
 
 At q = 729, dense FLINT took 40 s and 3 GB. At q = 6561, 4.6 G stored
 pivot entries (int8) dominate the memory, and verification takes 40 s. 𝔽_q addition
