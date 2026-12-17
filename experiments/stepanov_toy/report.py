@@ -9,7 +9,8 @@ both on the normalised scale (|S| - p/2) / sqrt(p).
 """
 from math import cos, pi, sin, sqrt
 
-from stepanov import a_p, a_q, a_q_bound, a_q_bound_theorem, amplify, frobenius_angle, stepanov
+from stepanov import (a_p, a_q, a_q_bound, a_q_bound_theorem, amplify, certified_capacity,
+                      frobenius_angle, stepanov)
 
 F = (1, 1, 0, 1)
 STEPANOV_PRIMES = (53, 71, 101, 131, 151, 181, 211, 251, 307)
@@ -19,7 +20,7 @@ CURVES = (('x³ + x + 1', F, (5, 7, 11, 13), 100),
           ('x⁷ + x⁶ + 1', (1, 0, 0, 0, 0, 0, 1, 1), (3, 5, 7), 1000),
           ('x⁴ + x³ + x (even model of x³ + x + 1)', (0, 1, 0, 1, 1), (5, 7, 11, 13), 100),
           ('2x⁶ + x + 1 (even, non-square lc mod 5)', (1, 1, 0, 0, 0, 0, 2), (3, 5, 7, 11, 13), 100))
-CERTIFIED_GENUS2 = ((3, 5), (5, 3), (7, 3))  # largest n with q <= 343
+CERTIFIED_GENUS2 = ((3, 8), (5, 5), (7, 4))  # largest n within certified_capacity() (250,000 unknowns)
 CIRCLE_PRIMES = (101, 103, 107, 109, 113)
 
 
@@ -119,7 +120,8 @@ def genus_table() -> str:
             last = max(r.witnesses.values(), default='—')
             out.append(f'| {name} | {r.g} | {p} | {r.box_size} | {len(r.candidates)} | {last} | '
                        f'{"yes" if r.conclusive else f"no ({len(r.survivors)} left at n ≤ {top})"} |')
-    out += ['', 'Certified tier (computed certificates only, q ≤ 343), genus 2:', '',
+    out += ['', f'Certified tier (computed certificates only, backend chosen by size, '
+            f'capacity {certified_capacity()} unknowns), genus 2:', '',
             '| p | n ≤ | U_1..U_n | candidates | survivors |', '|---|---|---|---|---|']
     for p, top in CERTIFIED_GENUS2:
         r = amplify(CURVES[1][1], p, top)
@@ -127,10 +129,13 @@ def genus_table() -> str:
     return '\n'.join(out) + '\n'
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # compute everything first, so an interrupted run leaves the files intact
     rows = stepanov_rows()
-    with open('figure.svg', 'w') as fh:
-        fh.write(svg(circle_points(), rows))
-    with open('results.md', 'w') as fh:
-        fh.write('# Stepanov certificates for y² = x³ + x + 1\n\n' + table(rows) + amplification_table() + genus_table())
-    print(open('results.md').read())
+    figure = svg(circle_points(), rows)
+    results = ('# Stepanov certificates for y² = x³ + x + 1\n\n'
+               'R is the least-degree kernel element, so certified bounds do not depend on the kernel '
+               'backend; every certificate is verified.\n\n' + table(rows) + amplification_table() + genus_table())
+    for name, text in (('figure.svg', figure), ('results.md', results)):
+        with open(name, 'w') as fh:
+            fh.write(text)
+    print(results)
