@@ -280,10 +280,18 @@ next largest |s₅| values among the 48 left are 1342 and 1308, just below
 U₅. The a-priori optimum (1,008,120 unknowns, about 70 GB) would give
 U₅ = 1164 and exclude 6.
 
+q = 7⁶ = 117649 was run next, and it excludes nothing, as the parameters
+predicted. The budgeted parameters (the same shape, 372,114 unknowns) give
+B = 63394 from the count. Both signs were certified and verified at
+deg R = 3,355,802, so B = 63317 and U₆ = 8990, a 0.12% saving. The 48
+survivors have |s₆| ≤ 4580. The a-priori optimum (18.2 M unknowns) would
+give U₆ = 3080 and exclude 8. So at p = 7 the certified tier stops at 48 on
+this machine.
+
 These runs are recorded here, not in `results.md`: `report.py` stops
 at q = 3125 and 2401 for p = 5 and 7, since each larger run takes about
 2 h. To reproduce, run `a_q_bound((1, 0, 0, 0, 2, 1), p, n)` with
-(p, n) = (5, 6), (5, 7) or (7, 5); each takes about 2 h and about 9 GB.
+(p, n) = (5, 6), (5, 7), (7, 5) or (7, 6); each takes about 2 h and about 9 GB.
 
 ### Kernel backends
 
@@ -350,6 +358,7 @@ Measured costs in genus 2 at p = 3, per certificate:
 | 15625 (p = 5, budgeted) | 372,114 | about 55 min + 6 min verify | about 8.7 GB peak | 4,064 |
 | 16807 (p = 7, budgeted) | 372,114 | about 47 min + 5 min verify | about 8.6 GB peak | 4,057 |
 | 78125 (p = 5, budgeted) | 372,114 | about 47 min + 8 s verify | about 8.7 GB peak | 4,064 |
+| 117649 (p = 7, budgeted) | 372,114 | about 47 min + 20 s verify | about 8.7 GB peak | 4,057 |
 
 At q = 729, dense FLINT took 40 s and 3 GB. At q = 6561, 4.6 G stored
 pivot entries (int8) dominate the memory, and verification takes 40 s. 𝔽_q addition
