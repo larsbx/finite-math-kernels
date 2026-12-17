@@ -20,7 +20,7 @@ CURVES = (('x³ + x + 1', F, (5, 7, 11, 13), 100),
           ('x⁷ + x⁶ + 1', (1, 0, 0, 0, 0, 0, 1, 1), (3, 5, 7), 1000),
           ('x⁴ + x³ + x (even model of x³ + x + 1)', (0, 1, 0, 1, 1), (5, 7, 11, 13), 100),
           ('2x⁶ + x + 1 (even, non-square lc mod 5)', (1, 1, 0, 0, 0, 0, 2), (3, 5, 7, 11, 13), 100))
-CERTIFIED_GENUS2 = ((3, 7), (5, 4), (7, 3))  # largest n within certified_capacity() (frontal: q = 2187 at p = 3)
+CERTIFIED_GENUS2 = ((3, 8), (5, 5), (7, 4))  # largest n within certified_capacity() (250,000 unknowns)
 CIRCLE_PRIMES = (101, 103, 107, 109, 113)
 
 
@@ -129,12 +129,13 @@ def genus_table() -> str:
     return '\n'.join(out) + '\n'
 
 
-if __name__ == '__main__':
+if __name__ == '__main__':  # compute everything first, so an interrupted run leaves the files intact
     rows = stepanov_rows()
-    with open('figure.svg', 'w') as fh:
-        fh.write(svg(circle_points(), rows))
-    with open('results.md', 'w') as fh:
-        fh.write('# Stepanov certificates for y² = x³ + x + 1\n\n'
-                 'R is the least-degree kernel element, so certified bounds do not depend on the kernel '
-                 'backend; every certificate is verified.\n\n' + table(rows) + amplification_table() + genus_table())
-    print(open('results.md').read())
+    figure = svg(circle_points(), rows)
+    results = ('# Stepanov certificates for y² = x³ + x + 1\n\n'
+               'R is the least-degree kernel element, so certified bounds do not depend on the kernel '
+               'backend; every certificate is verified.\n\n' + table(rows) + amplification_table() + genus_table())
+    for name, text in (('figure.svg', figure), ('results.md', results)):
+        with open(name, 'w') as fh:
+            fh.write(text)
+    print(results)

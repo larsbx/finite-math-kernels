@@ -92,10 +92,10 @@ y² = f(x), deg f = 2g + 1 or 2g + 2. Box: integer L-polynomials (c_1..c_g) with
 | 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 11 | 3063 | 2662 | 37 | yes |
 | 2x⁶ + x + 1 (even, non-square lc mod 5) | 2 | 13 | 4481 | 3968 | 57 | yes |
 
-Certified tier (computed certificates only, backend chosen by size, capacity 60000 unknowns), genus 2:
+Certified tier (computed certificates only, backend chosen by size, capacity 250000 unknowns), genus 2:
 
 | p | n ≤ | U_1..U_n | candidates | survivors |
 |---|---|---|---|---|
-| 3 | 7 | [3, 9, 27, 54, 96, 150, 262] | 22 | 2 |
-| 5 | 4 | [5, 25, 50, 106] | 162 | 14 |
-| 7 | 3 | [7, 34, 114] | 318 | 128 |
+| 3 | 8 | [3, 9, 27, 54, 96, 150, 262, 444] | 22 | 0 |
+| 5 | 5 | [5, 25, 50, 106, 230] | 162 | 4 |
+| 7 | 4 | [7, 34, 114, 202] | 318 | 50 |

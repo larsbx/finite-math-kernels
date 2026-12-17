@@ -6,8 +6,8 @@ reported to be modelled on it.
 
 ```
 cd experiments/stepanov_toy
-python3 -m unittest -v     # 46 tests: ~40 s with FLINT, ~100 s without (2 skipped)
-python3 report.py          # figure.svg + results.md, about 10 min
+python3 -m unittest -v     # 50 tests: ~45 s with FLINT, ~2 min without (2 skipped)
+python3 report.py          # figure.svg + results.md, about 2 h (q = 6561), ~9 GB
 ```
 
 Dependencies: Python ≥ 3.10 and numpy. Optional: `python-flint`
@@ -80,11 +80,18 @@ element) is needed only to find S_ε and to check that R vanishes there.
 
 For each q = pⁿ, `stepanov()` does the following:
 
-- builds the condition matrix;
-- finds a kernel vector mod p by Gaussian elimination;
+- builds the condition matrix (`ConditionRows`, served band by band);
+- finds the kernel mod p by Gaussian elimination, and takes its least-degree element;
 - assembles R;
-- runs `Certificate.verify`, which checks R ≠ 0 and D^k R(a) = 0 in 𝔽_q
-  for every a ∈ S_ε and every k < M, and raises if either fails.
+- runs `Certificate.verify`, and raises if it fails.
+
+`Certificate.verify` checks that R ≠ 0 and that (x − a)^M | R for every
+a ∈ S_ε. S_ε is the set of 𝔽_q-roots of f^c − ε, and x^q − x is
+squarefree, so ∏_{a∈S_ε}(x − a) is V = gcd(x^q − x, f^c − ε) ∈ 𝔽_p[x]
+(`level_polynomial`). The coprime factors (x − a)^M all divide R exactly
+when V^M | R. Both checks are exact in 𝔽_p[x]. As a cross-check, deg V must
+equal |S_ε| as counted by characters in 𝔽_q. The tests also evaluate
+D^k R(a) = 0 in 𝔽_q directly, and check that perturbed certificates fail.
 
 The certified bound is ⌊deg R / M⌋.
 
@@ -179,7 +186,7 @@ first n with |sₙ| > Uₙ. If none survive, the true L satisfies RH.
 
 | tier | `bound=` | Uₙ from | assumes |
 |---|---|---|---|
-| certified | `a_q_bound` | computed R, `Certificate.verify` passed | nothing beyond the derivation; but ≤ 60,000 unknowns (q = 2187 in genus 2) |
+| certified | `a_q_bound` | computed R, `Certificate.verify` passed | nothing beyond the derivation; but ≤ 250,000 unknowns (q = 6561 in genus 2) |
 | theorem | `a_q_bound_theorem` | parameter count: ⌊deg_bound / M⌋ | Stepanov's lemma (below); any n, integer arithmetic |
 
 **Stepanov's lemma.** Let f be squarefree and non-constant, with
@@ -219,18 +226,26 @@ candidates have a real root pair with |α|/√p ≈ 1.0095. They need
 (1.0095)ⁿ to exceed the Stepanov constant (about 9), which first happens
 at n = 310, i.e. q = 7³¹⁰. Only the theorem tier reaches that.
 
-The certified tier alone is **inconclusive** in genus 2. With frontal
-elimination (q ≤ 2187 at p = 3) 2, 14 and 128 candidates survive at
-p = 3, 5 and 7; with dense FLINT (q ≤ 729) it was 4, 14 and 128, and with
-numpy (q ≤ 343) 6, 42 and 128. At p = 3:
+In genus 2 the certified tier alone, with no lemma assumed, is
+**conclusive at p = 3** and inconclusive at p = 5 and 7. With frontal
+elimination and band-by-band assembly (up to q = 3⁸, 5⁵, 7⁴), 0, 4 and 50
+candidates survive at p = 3, 5 and 7. Earlier backends left more:
 
-- (±3, 4) is now excluded: |s₇| = 339 > U₇ = 262, certified at q = 2187
-  (41,458 unknowns; for ε = 1, deg R = 42,795 against the parameter bound 45,921).
-- (±1, −3) survives. It first breaks the bound at |s₈| = 607, and the
-  parameter count at q = 6561 gives only U₈ = 732. If the least-degree
-  saving seen at q = 2187 (7% of deg R) carried over, U₈ would fall to
-  about 240, but that is an extrapolation, and the 216,348-unknown system
-  is out of memory reach here.
+| backend | reach | survivors at p = 3, 5, 7 |
+|---|---|---|
+| numpy | q ≤ 343 | 6, 42, 128 |
+| dense FLINT | q ≤ 729 | 4, 14, 128 |
+| frontal, whole matrix | q ≤ 2187 | 2, 14, 128 |
+
+The last two p = 3 survivors fall as follows:
+
+- **(±3, 4)** falls at q = 2187: |s₇| = 339 > U₇ = 262. There are 41,458
+  unknowns, and for ε = 1, deg R = 42,795 against the parameter bound 45,921.
+- **(±1, −3)** falls at q = 6561: |s₈| = 607 > U₈ = 444. There are 216,348
+  unknowns, and for both signs deg R = 220,500, so B = 3500. The parameter
+  bound alone gives B = 3644 and U₈ = 732, which would not be enough, so the
+  least-degree choice of R is what decides this case. That choice is
+  exact: R is a verified element of the kernel, not an estimate.
 
 ### Kernel backends
 
@@ -239,7 +254,7 @@ backends, chosen by size (`default_backend(unknowns)`):
 
 - **`flint`** (≤ 12,000 unknowns, when python-flint is installed): `nmod_mat.nullspace`.
 - **`numpy`** (≤ 4,000): our own reduced row echelon form.
-- **`frontal`** (≤ 60,000): block elimination along the band, below.
+- **`frontal`** (≤ 250,000): block elimination along the band, fetching rows on demand, below.
 
 All are exact, and tests check that they give kernels of the same
 dimension. They return different bases, so `stepanov` takes the canonical
@@ -251,25 +266,45 @@ backend; a test checks this. Every certificate is verified.
 stored at (2t + kind)·J + j. Since Dⁱxᵗ is a monomial, that column meets
 block k of the conditions only at degrees t − k … t − k + km, so ordering
 by t first makes the matrix banded: at q = 2187 every row spans at most
-7,145 of 41,458 columns. The matrix is int8 for p < 128 (1.7 GB there).
+7,145 of 41,458 columns, and at q = 6561 at most 22,573 of 216,348.
+
+**Band-by-band assembly** (`ConditionRows`). The entry at row (k, r) and
+column (kind, j, t) is a template value T[kind, k, t, w] with
+w = r − j − t + k. That is the coefficient of degree w of binom(t, k)·f^k
+(kind 0) or of ε Σᵢ binom(t, i)·f^i h_{k−i} shifted by k − i (kind 1). It
+is zero unless 0 ≤ w ≤ km and 0 ≤ r − j ≤ A − 1 + k(m − 1). Only T
+(0.13 GB at q = 6561) is stored. `block(rows, c0, c1)` produces any dense
+sub-block on demand, and `spans()` gives each row's first and last
+possible column in closed form. `condition_matrix` is `dense()` of the
+same object, so the dense and streamed matrices cannot disagree; a test
+also checks block against dense, and spans against the actual support.
 
 **Frontal elimination** (`_kernel_frontal`). Columns are taken in chunks of
-512. Every row starting in the chunk joins a dense front, so no row outside
-the front touches the chunk. Independent rows P and columns C of the chunk
+512. Every row whose span starts in the chunk is fetched into a dense int8
+front, so no row outside the front touches the chunk. Independent rows P and columns C of the chunk
 with L[P, C] invertible come from two small RREFs; the other front rows are
-cleared by one rank-|P| update, done exactly in float64 BLAS (every partial
-sum is below 2⁵³), and the P rows are stored. Kernel vectors are all free
+cleared by one rank-|P| update, and the P rows are stored. The update runs
+in float BLAS, tiled, and is exact: every partial sum is an integer below
+inner·(p − 1)², so float32 is used under 2²⁴ and float64 under 2⁵³
+(`_matmul` asserts the bound). Kernel vectors are all free
 columns at once, back-substituted through the stored blocks in reverse.
 Only row operations are used, so the result is exact for any matrix; the
 band only makes it fast.
 
-Above `certified_capacity()` unknowns (60,000), `a_q_bound` returns the
+Above `certified_capacity()` unknowns (250,000), `a_q_bound` returns the
 trivial bound. That is sound but useless, so the tier never guesses past
 what it computed.
 
-In genus 2 at p = 3, one certificate takes about 12 s at q = 729 (8,688
-unknowns, 0.4 GB; dense FLINT took 40 s and 3 GB) and about 3.5 min at
-q = 2187 (41,458 unknowns, about 3 GB peak). 𝔽_q addition
+Measured costs in genus 2 at p = 3, per certificate:
+
+| q | unknowns | time | memory | kernel dimension |
+|---|---|---|---|---|
+| 729 | 8,688 | about 12 s | 0.4 GB | 615 |
+| 2187 | 41,458 | about 80 s | 1.4 GB | 1,997 |
+| 6561 | 216,348 | about 40 min | about 8.5 GB peak | 5,780 |
+
+At q = 729, dense FLINT took 40 s and 3 GB. At q = 6561, 4.6 G stored
+pivot entries (int8) dominate the memory, and verification takes 40 s. 𝔽_q addition
 works on digit vectors, so the field uses O(q) memory rather than a q²
 table.
 
@@ -281,10 +316,8 @@ table.
   `amplify` assumes it.
 - **The theorem tier assumes Stepanov's lemma.** Its proof is above, but
   the code does not check it.
-- **Size.** Frontal elimination holds the whole int8 matrix, so memory
-  grows like (unknowns)²: 60,000 unknowns is about 3.6 GB, and q = 6561 in
-  genus 2 (216,348 unknowns) would need about 47 GB. Assembling only a band
-  of rows at a time would remove that, leaving the front (about 7k × 21k there).
+- **Size.** Memory is now the stored pivot rows, about rank × band width
+  (int8), plus the kernel basis, not the matrix.
   The theorem tier has no such limit; its cost is the box, which grows like
   p^{g(g+1)/2}. Genus 3 at p = 11 takes minutes.
 - **Display only.** `frobenius_angle` and `radius_bound` are genus 1 and

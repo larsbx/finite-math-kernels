@@ -100,33 +100,48 @@ def hasse(a: Poly, k: int, p: int) -> Poly:
     return norm((comb(n, k) * a[n] for n in range(k, len(a))), p)
 
 
-def divexact(a: Poly, b: Poly, p: int) -> Poly:
-    rem, inv = list(a), pow(b[-1], -1, p)
-    q = [0] * max(len(a) - len(b) + 1, 0)
+def poly_divmod(a: Poly, b: Poly, p: int) -> tuple[Poly, Poly]:
+    """Long division in F_p[x]; one numpy row operation per quotient coefficient."""
+    if not b:
+        raise ZeroDivisionError("division by the zero polynomial")
+    rem, bb, inv = np.array(a, dtype=np.int64) % p, np.array(b, dtype=np.int64), pow(b[-1], -1, p)
+    q = np.zeros(max(len(a) - len(b) + 1, 0), dtype=np.int64)
     for i in reversed(range(len(q))):
         t = rem[i + len(b) - 1] * inv % p
-        q[i] = t
-        for j, bj in enumerate(b):
-            rem[i + j] = (rem[i + j] - t * bj) % p
-    assert not any(rem), "division not exact"
-    return norm(q, p)
+        if t:
+            q[i] = t
+            rem[i: i + len(b)] = (rem[i: i + len(b)] - t * bb) % p
+    return norm(q.tolist(), p), norm(rem[: len(b) - 1].tolist(), p)
+
+
+def divexact(a: Poly, b: Poly, p: int) -> Poly:
+    q, r = poly_divmod(a, b, p)
+    assert not r, "division not exact"
+    return q
 
 
 def remainder(a: Poly, b: Poly, p: int) -> Poly:
-    rem, inv = list(a), pow(b[-1], -1, p)
-    for i in reversed(range(len(a) - len(b) + 1)):
-        t = rem[i + len(b) - 1] * inv % p
-        for j, bj in enumerate(b):
-            rem[i + j] = (rem[i + j] - t * bj) % p
-    return norm(rem, p)
+    return poly_divmod(a, b, p)[1]
+
+
+def gcd(a: Poly, b: Poly, p: int) -> Poly:
+    """Monic gcd in F_p[x]."""
+    while b:
+        a, b = b, remainder(a, b, p)
+    return scale(a, pow(a[-1], -1, p), p) if a else ()
+
+
+def powmod(a: Poly, e: int, mod: Poly, p: int) -> Poly:
+    result, base = remainder((1,), mod, p), remainder(a, mod, p)
+    while e:
+        result, base, e = (remainder(mul(result, base, p), mod, p) if e & 1 else result), \
+            remainder(mul(base, base, p), mod, p), e >> 1
+    return result
 
 
 def squarefree(f: Poly, p: int) -> bool:
     """gcd(f, f') = 1 over F_p (so y^2 = f(x) is smooth in the affine plane)."""
-    a, b = f, hasse(f, 1, p)
-    while b:
-        a, b = b, remainder(a, b, p)
-    return deg(a) == 0
+    return deg(gcd(f, hasse(f, 1, p), p)) == 0
 
 
 def evaluate(a: Poly, x: int, p: int) -> int:
@@ -208,6 +223,13 @@ def char_sum(f: Poly, p: int, n: int = 1) -> int:
 
 def level_set(f: Poly, p: int, eps: int, n: int = 1) -> tuple[int, ...]:
     return tuple(np.flatnonzero(chi_values(f, p, n) == eps).tolist())
+
+
+def level_polynomial(f: Poly, p: int, eps: int, n: int = 1) -> Poly:
+    """prod_{a in S_eps} (x - a), in F_p[x]: S_eps is the set of F_q-roots of f^c - eps,
+    so it is gcd(x^q - x, f^c - eps): squarefree, since x^q - x is."""
+    g = add(power(f, (p ** n - 1) // 2, p), (-eps % p,), p)
+    return gcd(g, add(powmod((0, 1), p ** n, g, p), (0, p - 1), p), p)
 
 
 def points_at_infinity_excess(f: Poly, p: int, n: int) -> int:
@@ -324,11 +346,12 @@ class Certificate:
         return self.deg_R // self.params.M
 
     def verify(self, f: Poly) -> bool:
-        """R != 0 and (x - a)^M | R for every a in S_eps, checked by Hasse derivatives in F_q."""
+        """R != 0 and (x - a)^M | R for every a in S_eps. The (x - a) are coprime, so this
+        is V^M | R with V = level_polynomial, checked exactly in F_p[x]; and deg V must
+        equal |S_eps| as counted in F_q, so V has no root outside S_eps or missing."""
         P = self.params
-        K, S = field(P.p, P.n), np.array(level_set(f, P.p, self.eps, P.n), dtype=np.int64)
-        return bool(self.R) and len(S) == self.size_S and all(
-            np.all(K.evaluate(hasse(self.R, k, P.p), S) == 0) for k in range(P.M))
+        V = level_polynomial(f, P.p, self.eps, P.n)
+        return bool(self.R) and deg(V) == self.size_S and not remainder(self.R, power(V, P.M, P.p), P.p)
 
 
 def column(P: Params, kind: int, j: int, t: int) -> int:
@@ -337,45 +360,112 @@ def column(P: Params, kind: int, j: int, t: int) -> int:
     return (2 * t + kind) * P.J + j
 
 
+@dataclass(frozen=True, eq=False)
+class ConditionRows:
+    """The condition matrix in closed form, served band by band and never stored whole.
+
+    Row (k, r) is the coefficient of x^r in sum_j x^j P_{k,j}, i.e. row offsets[k] + r.
+    D^i x^t = binom(t, i) x^{t-i} is a monomial, so column (kind, j, t) meets block k
+    only at degrees d = r - j with w = d - t + k in [0, km], with entry T[kind, k, t, w]:
+        kind 0 (r_j): binom(t, k) f^k[w],
+        kind 1 (s_j): eps sum_i binom(t, i) (f^i h_{k-i})[w - (k - i)],
+    and d in [0, A - 1 + k(m - 1)]. Ordering columns by t (`column`) makes it banded."""
+    P: Params
+    T: np.ndarray          # (2, M, A, (M - 1) m + 1) templates mod p
+    offsets: np.ndarray    # first row of each block k
+
+    @classmethod
+    def build(cls, f: Poly, P: Params, eps: int) -> "ConditionRows":
+        p, c, A, M, m = P.p, P.c, P.A, P.M, P.m
+        g = power(f, c, p)
+        h = [divexact(hasse(g, k, p), power(f, c - k, p), p) for k in range(M)]
+        fpow = [power(f, i, p) for i in range(M)]
+        binom = [np.array([comb(t, i) % p for t in range(A)], dtype=np.int64) for i in range(M)]
+        W = (M - 1) * m + 1
+
+        def window(poly: Poly, lead: int) -> np.ndarray:
+            w = np.zeros(W, dtype=np.int64)
+            w[lead: lead + len(poly)] = poly
+            return w
+
+        T = np.zeros((2, M, A, W), dtype=small_dtype(p))
+        for k in range(M):
+            T[0, k] = binom[k][:, None] * window(fpow[k], 0)[None, :] % p
+            T[1, k] = sum(binom[i][:, None] * window(mul(fpow[i], h[k - i], p), k - i)[None, :]
+                          for i in range(k + 1)) * eps % p
+        return cls(P, T, np.cumsum([0] + [P.rows(k) for k in range(M)]))
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        return int(self.offsets[-1]), self.P.unknowns
+
+    def _decode(self, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        k = np.searchsorted(self.offsets, rows, side="right") - 1
+        return k, rows - self.offsets[k]
+
+    def spans(self) -> tuple[np.ndarray, np.ndarray]:
+        """First and last column each row can touch (a superset of its support)."""
+        P, J, A, m = self.P, self.P.J, self.P.A, self.P.m
+        first, last = [], []
+        for k in range(P.M):
+            d = np.arange(P.rows(k))[:, None] - np.arange(J)[None, :]
+            lo, hi = np.maximum(0, d + k - k * m), np.minimum(A - 1, d + k)
+            ok = (d >= 0) & (d <= A - 1 + k * (m - 1)) & (lo <= hi)
+            first.append(np.where(ok, 2 * lo * J + np.arange(J), P.unknowns).min(axis=1))
+            last.append(np.where(ok, (2 * hi + 1) * J + np.arange(J), -1).max(axis=1))
+        return np.concatenate(first), np.concatenate(last)
+
+    def block(self, rows: np.ndarray, c0: int, c1: int, chunk: int = 256) -> np.ndarray:
+        """Dense rows x [c0, c1), int64."""
+        P, J = self.P, self.P.J
+        cols = np.arange(c0, c1)
+        t, kind, j = cols // (2 * J), cols // J % 2, cols % J
+        W = self.T.shape[-1]
+        out = np.zeros((len(rows), c1 - c0), dtype=np.int64)
+        for lo in range(0, len(rows), chunk):
+            k, r = self._decode(np.asarray(rows[lo: lo + chunk]))
+            d = r[:, None] - j[None, :]
+            w = d - t[None, :] + k[:, None]
+            ok = (w >= 0) & (w < W) & (d >= 0) & (d <= (P.A - 1 + k * (P.m - 1))[:, None])
+            out[lo: lo + chunk] = np.where(ok, self.T[kind[None, :], k[:, None], t[None, :], np.clip(w, 0, W - 1)], 0)
+        return out
+
+    def dense(self) -> np.ndarray:
+        rows, cols = self.shape
+        mat = np.zeros((rows, cols), dtype=small_dtype(self.P.p))
+        for lo in range(0, rows, 1024):
+            mat[lo: lo + 1024] = self.block(np.arange(lo, min(lo + 1024, rows)), 0, cols)
+        return mat
+
+
+def small_dtype(p: int):
+    return np.int8 if p < 128 else np.int64
+
+
 def condition_matrix(f: Poly, P: Params, eps: int) -> np.ndarray:
-    """Rows: coefficients of P_0..P_{M-1} (block k has rows(k) rows); columns: `column`.
+    """Rows: coefficients of P_0..P_{M-1} (block k has rows(k) rows); columns: `column`."""
+    return ConditionRows.build(f, P, eps).dense()
 
-    D^i x^t = binom(t, i) x^{t-i} is a monomial, so the column of x^t in block k is
-        r: binom(t, k) f^k            placed at degree t - k,
-        s: eps sum_i binom(t, i) f^i h_{k-i}   with term i at degree t - i,
-    both inside the window [t - k, t - k + km]. Built for all t at once per (k, j)."""
-    p, c, J, A, M, m = P.p, P.c, P.J, P.A, P.M, P.m
-    g = power(f, c, p)
-    h = [divexact(hasse(g, k, p), power(f, c - k, p), p) for k in range(M)]
-    fpow = [power(f, i, p) for i in range(M)]
-    offsets = np.cumsum([0] + [P.rows(k) for k in range(M)])
-    mat = np.zeros((offsets[-1], P.unknowns), dtype=np.int8 if p < 128 else np.int64)
-    ts = np.arange(A)
-    binom = [np.array([comb(t, i) % p for t in range(A)], dtype=np.int64) for i in range(M)]
 
-    def window(poly: Poly, lead: int, width: int) -> np.ndarray:
-        w = np.zeros(width, dtype=np.int64)
-        w[lead: lead + len(poly)] = poly
-        return w
+@dataclass(frozen=True, eq=False)
+class DenseRows:
+    """A stored matrix behind the ConditionRows interface."""
+    mat: np.ndarray
 
-    for k in range(M):
-        width = k * m + 1
-        tr = binom[k][:, None] * window(fpow[k], 0, width)[None, :] % p
-        ts_ = sum(binom[i][:, None] * window(mul(fpow[i], h[k - i], p), k - i, width)[None, :]
-                  for i in range(k + 1)) * eps % p
-        deg = (ts - k)[:, None] + np.arange(width)[None, :]          # degree of each entry
-        ok = (deg >= 0) & (deg < P.rows(k) - J + 1)
-        for j in range(J):
-            rows = offsets[k] + j + deg
-            for kind, tmpl in ((0, tr), (1, ts_)):
-                cols = np.broadcast_to(np.array([column(P, kind, j, t) for t in range(A)])[:, None], deg.shape)
-                mat[rows[ok], cols[ok]] = tmpl[ok]
-    return mat
+    @property
+    def shape(self) -> tuple[int, int]:
+        return self.mat.shape
+
+    def spans(self) -> tuple[np.ndarray, np.ndarray]:
+        return row_spans(self.mat)
+
+    def block(self, rows: np.ndarray, c0: int, c1: int) -> np.ndarray:
+        return self.mat[rows, c0:c1].astype(np.int64)
 
 
 # --- kernels mod p -------------------------------------------------------------
 
-CAPACITY = {"flint": 12_000, "numpy": 4_000, "frontal": 60_000}  # unknowns: memory/time, not soundness
+CAPACITY = {"flint": 12_000, "numpy": 4_000, "frontal": 250_000}  # unknowns: memory/time, not soundness
 
 
 def default_backend(unknowns: int = 0) -> str:
@@ -388,11 +478,15 @@ def certified_capacity(backend: str | None = None) -> int:
     return CAPACITY[backend] if backend else max(CAPACITY.values())
 
 
-def kernel(mat: np.ndarray, p: int, backend: str | None = None, **opts):
-    """Yield a basis of the kernel mod p (frontal: one vector per free column, lazily).
+def kernel(mat, p: int, backend: str | None = None, **opts) -> np.ndarray:
+    """A basis of the kernel mod p, one vector per row. `mat` is an array or a
+    ConditionRows; only the frontal backend works without storing it whole.
     All backends are exact; they may return different bases of the same space."""
     name = backend or default_backend(mat.shape[1])
-    return {"flint": _kernel_flint, "numpy": _kernel_numpy, "frontal": _kernel_frontal}[name](mat, p, **opts)
+    if name == "frontal":
+        return _kernel_frontal(mat if isinstance(mat, ConditionRows) else DenseRows(np.asarray(mat)), p, **opts)
+    dense = mat.dense() if isinstance(mat, ConditionRows) else np.asarray(mat)
+    return {"flint": _kernel_flint, "numpy": _kernel_numpy}[name](dense, p)
 
 
 def _to_flint(a: np.ndarray, p: int):
@@ -403,11 +497,9 @@ def _from_flint(a, rows: int, cols: int) -> np.ndarray:
     return np.array([int(x) for x in a.entries()], dtype=np.int64).reshape(rows, cols)
 
 
-def _kernel_flint(mat: np.ndarray, p: int):
-    cols = mat.shape[1]
+def _kernel_flint(mat: np.ndarray, p: int) -> np.ndarray:
     X, nullity = _to_flint(mat, p).nullspace()
-    for j in range(nullity):
-        yield np.array([int(X[i, j]) for i in range(cols)], dtype=np.int64)
+    return _from_flint(X, mat.shape[1], mat.shape[1])[:, :nullity].T.copy()
 
 
 def _rref_numpy(mat: np.ndarray, p: int) -> tuple[np.ndarray, list[int]]:
@@ -443,6 +535,14 @@ def rref(mat: np.ndarray, p: int) -> tuple[np.ndarray, list[int]]:
     return R, [int(np.flatnonzero(R[i])[0]) for i in range(rank)]
 
 
+def rref_row(mat: np.ndarray, p: int, i: int) -> np.ndarray:
+    """Row i of the RREF mod p, converting only that row out of FLINT."""
+    if not HAVE_FLINT:
+        return _rref_numpy(mat, p)[0][i]
+    R, _ = _to_flint(mat, p).rref()
+    return np.array([int(R[i, j]) for j in range(mat.shape[1])], dtype=np.int64)
+
+
 def inverse(G: np.ndarray, p: int) -> np.ndarray:
     n = G.shape[0]
     if HAVE_FLINT:
@@ -452,21 +552,31 @@ def inverse(G: np.ndarray, p: int) -> np.ndarray:
     return R[:, n:]
 
 
-def _matmul(a: np.ndarray, b: np.ndarray, p: int) -> np.ndarray:
-    """Exact a @ b mod p through float64 BLAS: every partial sum is below inner * p^2 < 2^53."""
-    assert a.shape[1] * (p - 1) ** 2 < 2 ** 53
-    return (a.astype(np.float64) @ b.astype(np.float64)).astype(np.int64) % p
+def _matmul(a: np.ndarray, b: np.ndarray, p: int, budget: int = 1 << 24) -> np.ndarray:
+    """Exact a @ b mod p through float BLAS, in tiles of at most `budget` entries: every
+    partial sum is an integer below inner * (p - 1)^2, exact in float32 under 2^24 and
+    in float64 under 2^53."""
+    inner = a.shape[1]
+    exact = inner * (p - 1) ** 2
+    assert exact < 2 ** 53
+    dt = np.float32 if exact < 2 ** 24 else np.float64
+    out = np.empty((a.shape[0], b.shape[1]), dtype=np.int64)
+    cstep = max(1, budget // max(inner, 1))
+    rstep = max(1, budget // max(min(cstep, b.shape[1]), inner, 1))
+    for c in range(0, b.shape[1], cstep):
+        bf = b[:, c: c + cstep].astype(dt)
+        for r in range(0, a.shape[0], rstep):
+            out[r: r + rstep, c: c + cstep] = (a[r: r + rstep].astype(dt) @ bf).astype(np.int64) % p
+    return out
 
 
-def _kernel_numpy(mat: np.ndarray, p: int):
+def _kernel_numpy(mat: np.ndarray, p: int) -> np.ndarray:
     a, pivots = _rref_numpy(mat, p)
-    cols = a.shape[1]
-    pivot_set = set(pivots)
-    for free in (c for c in range(cols) if c not in pivot_set):
-        v = np.zeros(cols, dtype=np.int64)
-        v[free] = 1
-        v[pivots] = (-a[: len(pivots), free]) % p
-        yield v
+    free = np.setdiff1d(np.arange(a.shape[1]), pivots)
+    V = np.zeros((len(free), a.shape[1]), dtype=np.int64)
+    V[np.arange(len(free)), free] = 1
+    V[:, pivots] = (-a[: len(pivots), free].T) % p
+    return V
 
 
 def row_spans(mat: np.ndarray, chunk: int = 2048) -> tuple[np.ndarray, np.ndarray]:
@@ -480,61 +590,63 @@ def row_spans(mat: np.ndarray, chunk: int = 2048) -> tuple[np.ndarray, np.ndarra
     return first, last
 
 
-def _kernel_frontal(mat: np.ndarray, p: int, block: int = 512):
-    """Frontal elimination for a banded matrix, exact mod p.
+def _kernel_frontal(rows_src, p: int, block: int = 512, stats: dict | None = None) -> np.ndarray:
+    """Frontal elimination for a banded matrix, exact mod p, fetching rows on demand.
 
-    Columns are taken in chunks [c0, c0 + block). Every row whose first nonzero lies in
-    the chunk is brought into the dense front F, so the chunk's columns are fully summed:
-    no row outside F touches them. In the chunk's leading block L, independent rows P
-    and columns C with L[P][:, C] invertible are found, the other rows are cleared by
-    one rank-|P| update (float64 BLAS, exact), and the rows P are stored. Row
-    operations preserve the kernel, so this is correct for any matrix; the band only
-    makes it fast. A kernel vector is one free column set to 1, then back-substitution
-    through the stored blocks in reverse."""
-    rows, cols = mat.shape
-    first, last = row_spans(mat)
-    order = np.argsort(np.where(first < 0, cols, first), kind="stable")
-    order = order[first[order] >= 0]
+    Columns are taken in chunks [c0, c0 + block). Every row whose span starts in the
+    chunk is fetched (`rows_src.block`) into the dense front F, so the chunk's columns
+    are fully summed: no row outside F touches them. In the chunk's leading block L,
+    independent rows P and columns C with L[P][:, C] invertible are found, the other
+    rows are cleared by one rank-|P| update (float BLAS, exact), and the rows P are
+    stored. Row operations preserve the kernel, so this is correct for any matrix and
+    any superset of the true spans; the band only makes it fast. Kernel vectors are
+    the free columns set to 1, back-substituted through the stored blocks in reverse."""
+    rows, cols = rows_src.shape
+    store = small_dtype(p)
+    first, last = rows_src.spans()
+    live = (first >= 0) & (last >= first)
+    order = np.flatnonzero(live)[np.argsort(first[live], kind="stable")]
     blocks: list[tuple[int, np.ndarray, np.ndarray, np.ndarray]] = []
     pivot = np.zeros(cols, dtype=bool)
-    F, c0, ptr = np.zeros((0, 0), dtype=np.int64), 0, 0
+    F, c0, ptr = np.zeros((0, 0), dtype=store), 0, 0
+    peak = 0
     while c0 < cols:
         lead = min(c0 + block, cols)
         stop = ptr + int(np.searchsorted(first[order[ptr:]], lead))
         new, ptr = order[ptr:stop], stop
         end = max(c0 + F.shape[1], lead, int(last[new].max()) + 1 if len(new) else 0)
-        G = np.zeros((F.shape[0] + len(new), end - c0), dtype=np.int64)
+        G = np.zeros((F.shape[0] + len(new), end - c0), dtype=store)
         G[: F.shape[0], : F.shape[1]] = F
         if len(new):
-            G[F.shape[0]:] = mat[new, c0:end]
+            G[F.shape[0]:] = rows_src.block(new, c0, end)
         F, b = G, lead - c0
-        if F.shape[0]:
-            L = F[:, :b]
-            _, prow = rref(L.T, p)                       # independent rows of L
-            if prow:
-                Lp = L[prow]
-                _, C = rref(Lp, p)                       # columns making Lp[:, C] invertible
-                Ginv = inverse(Lp[:, C], p)
-                others = np.setdiff1d(np.arange(F.shape[0]), prow)
-                X = _matmul(L[others][:, C], Ginv, p)    # L[others] = X L[prow]
-                rest = (F[others, b:] - _matmul(X, F[prow, b:], p)) % p
-                blocks.append((c0, F[prow].astype(np.int8 if p < 128 else np.int64),
-                               np.array(C), Ginv.astype(np.int8 if p < 128 else np.int64)))
-                pivot[c0 + np.array(C)] = True
-            else:
-                rest = F[:, b:]
-            F = rest[rest.any(axis=1)] if rest.size else np.zeros((0, max(end - lead, 0)), dtype=np.int64)
-        else:
-            F = np.zeros((0, max(end - lead, 0)), dtype=np.int64)
+        peak = max(peak, F.size)
+        L = F[:, :b]
+        _, prow = rref(L.T, p) if F.shape[0] else (None, [])   # independent rows of L
+        others = np.setdiff1d(np.arange(F.shape[0]), prow)
+        rest = F[others, b:]
+        if prow:
+            Lp = L[prow]
+            _, C = rref(Lp, p)                                 # columns making Lp[:, C] invertible
+            C = np.array(C)
+            Ginv = inverse(Lp[:, C], p)
+            X = _matmul(L[others][:, C], Ginv, p)              # L[others] = X L[prow]
+            for r in range(0, len(others), 2048):
+                rest[r: r + 2048] = (rest[r: r + 2048] - _matmul(X[r: r + 2048], F[prow, b:], p)) % p
+            blocks.append((c0, F[prow], C, Ginv.astype(store)))
+            pivot[c0 + C] = True
+        F = rest[rest.any(axis=1)]
         c0 = lead
     free = np.flatnonzero(~pivot)
-    V = np.zeros((cols, len(free)), dtype=np.int64)          # all kernel vectors at once
+    V = np.zeros((cols, len(free)), dtype=store)              # all kernel vectors at once
     V[free, np.arange(len(free))] = 1
     for c0, Fp, C, Ginv in reversed(blocks):
-        seg = V[c0: c0 + Fp.shape[1]].copy()
+        seg = V[c0: c0 + Fp.shape[1]].astype(np.int64)
         seg[C] = 0
         V[c0 + C] = (-_matmul(Ginv, _matmul(Fp, seg, p), p)) % p
-    yield from V.T
+    if stats is not None:
+        stats.update(peak_front=peak, stored=sum(Fp.size for _, Fp, _, _ in blocks), nullity=len(free))
+    return V.T
 
 
 def assemble(f: Poly, P: Params, v: np.ndarray) -> Poly:
@@ -562,9 +674,9 @@ def least_degree(basis: np.ndarray, P: Params) -> np.ndarray:
     K, width = len(basis), 2 * len(basis)
     while True:  # [H | I] in RREF: last row = x H with x the transform, zero left of its pivot
         width = min(width, P.unknowns)
-        R, piv = rref(np.hstack([basis[:, order[:width]], np.eye(K, dtype=np.int64)]), P.p)
-        if piv[K - 1] < width or width == P.unknowns:
-            return _matmul(R[K - 1, width:][None, :], basis, P.p)[0]
+        row = rref_row(np.hstack([basis[:, order[:width]], np.eye(K, dtype=np.int64)]), P.p, K - 1)
+        if np.flatnonzero(row)[0] < width or width == P.unknowns:
+            return _matmul(row[None, width:], basis, P.p)[0]
         width *= 2
 
 
@@ -574,7 +686,7 @@ def stepanov(f: Poly, p: int, eps: int, n: int = 1, params: Params | None = None
     P = params or choose_params(p, deg(f), n)
     if P is None:
         raise ValueError(f"no feasible Stepanov parameters for q = {p}^{n}")
-    basis = np.array(list(kernel(condition_matrix(f, P, eps), p, backend)), dtype=np.int64)
+    basis = kernel(ConditionRows.build(f, P, eps), p, backend)
     R = assemble(f, P, least_degree(basis, P))
     cert = Certificate(P, eps, R, len(level_set(f, p, eps, n)))
     if not cert.verify(f):

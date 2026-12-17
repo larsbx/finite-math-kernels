@@ -7,12 +7,12 @@ import unittest
 import numpy as np
 
 from stepanov import (
-    add, evaluate, hasse, mul, power, shift,
+    add, deg, evaluate, hasse, mul, norm, power, shift, level_polynomial, Certificate,
     GF, a_q, char_sum, level_set, a_p, frobenius_angle, squarefree,
     Params, choose_params, stepanov,
     genus, complete, power_sums, l_polynomial, weil_box, is_weil,
     a_q_bound, a_q_bound_theorem, amplify,
-    kernel, condition_matrix, HAVE_FLINT, certified_capacity,
+    kernel, condition_matrix, ConditionRows, row_spans, HAVE_FLINT, certified_capacity,
 )
 
 F = (1, 1, 0, 1)              # x^3 + x + 1          genus 1, squarefree for p != 2, 31
@@ -223,6 +223,19 @@ class Stepanov(unittest.TestCase):
         self.assertLess(cert.bound, p ** n)  # nontrivial
         return cert
 
+    def test_level_polynomial_has_roots_exactly_S(self):
+        for f, p, n in ((F, 5, 2), (G2, 3, 4), (S6, 3, 3), (F, 53, 1)):
+            for eps in (1, -1):
+                V, S = level_polynomial(f, p, eps, n), level_set(f, p, eps, n)
+                self.assertEqual(deg(V), len(S))
+                self.assertTrue(np.all(GF(p, n).evaluate(V, np.array(S)) == 0))
+
+    def test_verify_rejects_a_perturbed_certificate(self):
+        cert = stepanov(G2, 3, 1, 4)
+        for R in (add(cert.R, (1,), 3), cert.R[:-1], ()):
+            self.assertFalse(Certificate(cert.params, 1, norm(R, 3), cert.size_S).verify(G2))
+        self.assertFalse(Certificate(cert.params, 1, cert.R, cert.size_S + 1).verify(G2))
+
     def test_p53(self):
         for eps in (1, -1):
             self.check(53, eps)
@@ -267,7 +280,7 @@ class Backends(unittest.TestCase):
         vs = list(kernel(mat, p, backend, **opts))
         for v in vs:
             self.assertTrue(np.any(v % p))
-            self.assertTrue(np.all((mat @ v) % p == 0))
+            self.assertTrue(np.all((np.asarray(mat, dtype=np.int64) @ v.astype(np.int64)) % p == 0))
         return vs
 
     def test_numpy_kernel_is_valid(self):
@@ -289,6 +302,26 @@ class Backends(unittest.TestCase):
             for block in (4, 16, 512):
                 self.assertEqual(len(self.kernels(mat, p, "frontal", block=block)),
                                  len(self.kernels(mat, p, "numpy")), (p, mat.shape, block))
+
+    def test_condition_rows_serve_the_matrix_band_by_band(self):
+        # blocks equal the dense matrix; spans cover every nonzero entry
+        for f, p, n in ((F, 13, 2), (G2, 3, 4), (S6, 3, 4)):
+            src = ConditionRows.build(f, choose_params(p, len(f) - 1, n), 1)
+            mat = src.dense().astype(np.int64)
+            rows = np.arange(0, mat.shape[0], 7)
+            self.assertTrue(np.array_equal(src.block(rows, 5, mat.shape[1] - 3), mat[rows, 5:-3]))
+            first, last = src.spans()
+            nz_first, nz_last = row_spans(mat)
+            has = nz_first >= 0
+            self.assertTrue(np.all(first[has] <= nz_first[has]) and np.all(last[has] >= nz_last[has]))
+
+    def test_frontal_streams_rows_without_the_matrix(self):
+        for f, p, n in ((F, 13, 2), (G2, 3, 4)):
+            src = ConditionRows.build(f, choose_params(p, len(f) - 1, n), -1)
+            mat = src.dense()
+            V = kernel(src, p, "frontal", block=64)
+            self.assertEqual(len(V), len(kernel(mat, p, "numpy")))
+            self.assertTrue(np.all((mat.astype(np.int64) @ V.T.astype(np.int64)) % p == 0))
 
     def test_frontal_certificates_verify_and_match(self):
         # the least-degree choice makes R independent of the backend
