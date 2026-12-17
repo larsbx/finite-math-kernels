@@ -229,7 +229,8 @@ at n = 310, i.e. q = 7³¹⁰. Only the theorem tier reaches that.
 In genus 2 the certified tier alone, with no lemma assumed, is
 **conclusive at p = 3** and inconclusive at p = 5 and 7. With frontal
 elimination and band-by-band assembly (up to q = 3⁸, 5⁵, 7⁴), 0, 4 and 50
-candidates survive at p = 3, 5 and 7. Earlier backends left more:
+candidates survive at p = 3, 5 and 7. With budgeted parameters (up to
+q = 5⁶ and 7⁵, recorded below), it is 4 and 48. Earlier backends left more:
 
 | backend | reach | survivors at p = 3, 5, 7 |
 |---|---|---|
@@ -256,6 +257,21 @@ deg R = 448,112, so B = 8454 and U₆ = 1288. The least-degree saving was
 0.9% here, against 4% at q = 6561, so it does not carry over in general.
 The next witnesses for these candidates come at n = 7 and 8 (|s₇| = 1389
 and 1066), at q = 78125, which is far past the budget.
+
+At p = 7, q = 16807 (n = 5) excludes 2 of the 50 survivors, leaving 48.
+The budgeted parameters are the same shape as at q = 15625 (M = 53,
+A = 6891, J = 27: 372,114 unknowns). The count gives B = 9167 and
+U₅ = 1532, which excludes nothing. Both signs were certified and verified
+at deg R = 481,805, so B = 9090 and U₅ = 1378. That excludes
+**(±4, 21)** with |s₅| = 1444, with a least-degree saving of 0.84%. The
+next largest |s₅| values among the 48 left are 1342 and 1308, just below
+U₅. The a-priori optimum (1,008,120 unknowns, about 70 GB) would give
+U₅ = 1164 and exclude 6.
+
+These two runs are recorded here, not in `results.md`: `report.py` stops
+at q = 3125 and 2401 for p = 5 and 7, since each larger run takes about
+2 h. To reproduce, run `a_q_bound((1, 0, 0, 0, 2, 1), p, n)` with
+(p, n) = (5, 6) or (7, 5); each takes about 2 h and about 9 GB.
 
 ### Kernel backends
 
@@ -320,6 +336,7 @@ Measured costs in genus 2 at p = 3, per certificate:
 | 2187 | 41,458 | about 80 s | 1.4 GB | 1,997 |
 | 6561 | 216,348 | about 40 min | about 8.5 GB peak | 5,780 |
 | 15625 (p = 5, budgeted) | 372,114 | about 55 min + 6 min verify | about 8.7 GB peak | 4,064 |
+| 16807 (p = 7, budgeted) | 372,114 | about 47 min + 5 min verify | about 8.6 GB peak | 4,057 |
 
 At q = 729, dense FLINT took 40 s and 3 GB. At q = 6561, 4.6 G stored
 pivot entries (int8) dominate the memory, and verification takes 40 s. 𝔽_q addition
