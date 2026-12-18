@@ -6,7 +6,7 @@ reported to be modelled on it.
 
 ```
 cd experiments/stepanov_toy
-python3 -m unittest -v     # 51 tests: ~75 s with FLINT, a few minutes without (2 skipped)
+python3 -m unittest -v     # 53 tests: ~60 s with FLINT, a few minutes without (3 skipped)
 python3 report.py          # figure.svg + results.md, about 2 h (q = 6561), ~9 GB
 ```
 
@@ -74,7 +74,12 @@ From |S_+| + |S_−| = p − z, where z is the number of roots of f, we get
 f has coefficients in 𝔽_p, so the vanishing conditions do too. The linear
 system is still solved mod p, and an 𝔽_p solution is also an 𝔽_q solution.
 𝔽_q itself (the `GF` class, built from exp/log tables of a primitive
-element) is needed only to find S_ε and to check that R vanishes there.
+element) is needed only to count S_ε and to cross-check R in the tests. The
+modulus is the first primitive x^n + Σ tᵢxⁱ in a fixed scan order. Each
+candidate is tested exactly: it must be irreducible, i.e.
+gcd(x^{p^i} − x, f) = 1 for i ≤ n/2, and x must have order q − 1, i.e.
+x^{(q−1)/r} ≠ 1 for each prime r | q − 1 (`is_primitive`). Only the chosen
+modulus is expanded into tables.
 
 ## What the code proves, per instance
 
@@ -248,6 +253,13 @@ The last two p = 3 survivors fall as follows:
   least-degree choice of R is what decides this case. That choice is
   exact: R is a verified element of the kernel, not an estimate.
 
+q = 3⁹ = 19683 was also run. With no candidates left at p = 3, it only
+records a bound. The budgeted parameters (M = 53, A = 6891, J = 27: 372,114
+unknowns) give B = 10714 from the count. Both signs were certified and
+verified at deg R = 563,765 (|S₊| = 9923, |S₋| = 9760), so B = 10637 and
+U₉ = 1596. The true trace there is a_q = −163, and the theorem tier at the
+a-priori optimum (1.26 M unknowns) gives U₉ = 1274.
+
 At p = 5 the four survivors are (±3, 3) with |s₆| = 531 and (±2, −2) with
 |s₆| = 776. q = 15625 does not reach them. The a-priori optimum there
 (1,015,300 unknowns, about 82 GB of pivots) would give only U₆ = 1128.
@@ -255,8 +267,15 @@ The budgeted parameters (M = 53, A = 6891, J = 27: 372,114 unknowns) give
 B = 8532 from the count. Both signs were certified and verified at
 deg R = 448,112, so B = 8454 and U₆ = 1288. The least-degree saving was
 0.9% here, against 4% at q = 6561, so it does not carry over in general.
-The next witnesses for these candidates come at n = 7 and 8 (|s₇| = 1389
-and 1066), at q = 78125, which is far past the budget.
+The next witnesses for these candidates would be at n = 7, with
+|s₇| = 1389 for (±3, 3) and 1066 for (±2, −2). q = 78125 was run too, and it
+excludes nothing, as the parameters predicted. Even the a-priori optimum
+there (9.9 M unknowns) gives only U₇ = 2504. The budgeted parameters (the
+same shape, 372,114 unknowns) give B = 42140 from the count. Both signs were
+certified and verified at deg R = 2,229,362, so B = 42063 and U₇ = 6006, a
+0.18% saving. For these candidates, even the theorem tier at the a-priori
+optimum first succeeds at n = 9 for (±2, −2) and n = 13 for (±3, 3). So at
+p = 5 the certified tier stops at 4 survivors on any feasible machine.
 
 At p = 7, q = 16807 (n = 5) excludes 2 of the 50 survivors, leaving 48.
 The budgeted parameters are the same shape as at q = 15625 (M = 53,
@@ -268,10 +287,18 @@ next largest |s₅| values among the 48 left are 1342 and 1308, just below
 U₅. The a-priori optimum (1,008,120 unknowns, about 70 GB) would give
 U₅ = 1164 and exclude 6.
 
-These two runs are recorded here, not in `results.md`: `report.py` stops
+q = 7⁶ = 117649 was run next, and it excludes nothing, as the parameters
+predicted. The budgeted parameters (the same shape, 372,114 unknowns) give
+B = 63394 from the count. Both signs were certified and verified at
+deg R = 3,355,802, so B = 63317 and U₆ = 8990, a 0.12% saving. The 48
+survivors have |s₆| ≤ 4580. The a-priori optimum (18.2 M unknowns) would
+give U₆ = 3080 and exclude 8. So at p = 7 the certified tier stops at 48 on
+this machine.
+
+These runs are recorded here, not in `results.md`: `report.py` stops
 at q = 3125 and 2401 for p = 5 and 7, since each larger run takes about
 2 h. To reproduce, run `a_q_bound((1, 0, 0, 0, 2, 1), p, n)` with
-(p, n) = (5, 6) or (7, 5); each takes about 2 h and about 9 GB.
+(p, n) = (3, 9), (5, 6), (5, 7), (7, 5) or (7, 6); each takes about 2 h and about 9 GB.
 
 ### Kernel backends
 
@@ -337,11 +364,17 @@ Measured costs in genus 2 at p = 3, per certificate:
 | 6561 | 216,348 | about 40 min | about 8.5 GB peak | 5,780 |
 | 15625 (p = 5, budgeted) | 372,114 | about 55 min + 6 min verify | about 8.7 GB peak | 4,064 |
 | 16807 (p = 7, budgeted) | 372,114 | about 47 min + 5 min verify | about 8.6 GB peak | 4,057 |
+| 78125 (p = 5, budgeted) | 372,114 | about 47 min + 8 s verify | about 8.7 GB peak | 4,064 |
+| 117649 (p = 7, budgeted) | 372,114 | about 47 min + 20 s verify | about 8.7 GB peak | 4,057 |
+| 19683 (p = 3, budgeted) | 372,114 | about 40 min + 1 s verify | about 8.6 GB peak | 4,063 |
 
 At q = 729, dense FLINT took 40 s and 3 GB. At q = 6561, 4.6 G stored
 pivot entries (int8) dominate the memory, and verification takes 40 s. 𝔽_q addition
 works on digit vectors, so the field uses O(q) memory rather than a q²
-table.
+table. Products, quotients and gcds in 𝔽_p[x] above 10⁷ coefficient
+products run in FLINT's `nmod_poly`, which is exact and checked against
+the numpy path. That makes verification at q = 78125 (V^M of degree about
+2·10⁶) take seconds.
 
 ## Inputs and limits
 
