@@ -253,6 +253,13 @@ The last two p = 3 survivors fall as follows:
   least-degree choice of R is what decides this case. That choice is
   exact: R is a verified element of the kernel, not an estimate.
 
+q = 3⁹ = 19683 was also run. With no candidates left at p = 3, it only
+records a bound. The budgeted parameters (M = 53, A = 6891, J = 27: 372,114
+unknowns) give B = 10714 from the count. Both signs were certified and
+verified at deg R = 563,765 (|S₊| = 9923, |S₋| = 9760), so B = 10637 and
+U₉ = 1596. The true trace there is a_q = −163, and the theorem tier at the
+a-priori optimum (1.26 M unknowns) gives U₉ = 1274.
+
 At p = 5 the four survivors are (±3, 3) with |s₆| = 531 and (±2, −2) with
 |s₆| = 776. q = 15625 does not reach them. The a-priori optimum there
 (1,015,300 unknowns, about 82 GB of pivots) would give only U₆ = 1128.
@@ -291,7 +298,7 @@ this machine.
 These runs are recorded here, not in `results.md`: `report.py` stops
 at q = 3125 and 2401 for p = 5 and 7, since each larger run takes about
 2 h. To reproduce, run `a_q_bound((1, 0, 0, 0, 2, 1), p, n)` with
-(p, n) = (5, 6), (5, 7), (7, 5) or (7, 6); each takes about 2 h and about 9 GB.
+(p, n) = (3, 9), (5, 6), (5, 7), (7, 5) or (7, 6); each takes about 2 h and about 9 GB.
 
 ### Kernel backends
 
@@ -359,6 +366,7 @@ Measured costs in genus 2 at p = 3, per certificate:
 | 16807 (p = 7, budgeted) | 372,114 | about 47 min + 5 min verify | about 8.6 GB peak | 4,057 |
 | 78125 (p = 5, budgeted) | 372,114 | about 47 min + 8 s verify | about 8.7 GB peak | 4,064 |
 | 117649 (p = 7, budgeted) | 372,114 | about 47 min + 20 s verify | about 8.7 GB peak | 4,057 |
+| 19683 (p = 3, budgeted) | 372,114 | about 40 min + 1 s verify | about 8.6 GB peak | 4,063 |
 
 At q = 729, dense FLINT took 40 s and 3 GB. At q = 6561, 4.6 G stored
 pivot entries (int8) dominate the memory, and verification takes 40 s. 𝔽_q addition
