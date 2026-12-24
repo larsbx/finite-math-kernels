@@ -1,8 +1,11 @@
 # Stepanov toy: RH for y² = f(x) over 𝔽_q, any genus, with amplification
 
-This is the finite-field skeleton of the auxiliary-polynomial route to RH.
-Lattice and Hadamard-covolume arguments of the Alpöge–Claude kind are
-reported to be modelled on it.
+This is the finite-field skeleton of the auxiliary-polynomial route to the
+Riemann hypothesis for curves over finite fields. It was prompted by the
+announcement, on 20 November 2026, of the Alpöge–Claude Lean proof of RH and
+of GRH for Dirichlet L-functions. That proof's public accounts
+(arXiv:2612.09198, arXiv:2612.00887) do not mention Stepanov's method, and
+nothing here depends on the proof or is evidence about it.
 
 ```
 cd experiments/stepanov_toy
@@ -63,8 +66,7 @@ $$M\,|S_\varepsilon| \le \deg R \le p(J-1) + A - 1 + cm .$$
 
 The leading terms of "unknowns − conditions" cancel. The lower-order terms
 force J ≈ M/2 + O(M²/p), and optimising M ≍ √p gives
-|S_ε| ≤ p/2 + O(√p). The ½ shows up as a square root, as with m ≍ √x in the
-Lean proof's Theorem 1.2.
+|S_ε| ≤ p/2 + O(√p).
 
 From |S_+| + |S_−| = p − z, where z is the number of roots of f, we get
 |a_p| = ||S_−| − |S_+|| ≤ 2B − (p − z).
